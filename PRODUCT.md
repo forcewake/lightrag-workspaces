@@ -6,7 +6,7 @@
 web
 
 ## Stack
-Python gateway and worker launcher around pinned LightRAG 1.5.7. The upstream React interface is extended with a source patch and built with Bun 1.3.3. Documentation uses Material for MkDocs.
+Python gateway and worker launcher around pinned LightRAG 1.5.8. The upstream React interface is extended with a source patch and built with Bun 1.4.5. Documentation uses Material for MkDocs.
 
 ## Users
 Self-hosters and developers who maintain several independent document corpora and want one browser interface and one API address. This audience and use scene are inferred from the requested public release and the implementation, rather than market research.
@@ -28,7 +28,7 @@ Docker Compose on a private host, with optional Unraid adoption. LLM, embedding,
 - A bounded worker pool loads corpora on demand and preserves busy requests and streams.
 - Old unfinished ingestion queues remain paused, with searches allowed where metadata is compatible.
 - Workspace selection is not user authorization or a tenant security boundary. Provider configuration is shared.
-- The current patch is pinned to LightRAG 1.5.7; upgrades require compatibility review.
+- The current patch is pinned to LightRAG 1.5.8; upgrades require compatibility review.
 
 ## Brand Commitments
 The confirmed name is LightRAG Workspaces. The requested public documentation is professional, restrained, complete, and easy to use. It must clearly credit HKUDS/LightRAG and distinguish maintained facts from illustrations.

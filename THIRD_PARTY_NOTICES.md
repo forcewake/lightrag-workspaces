@@ -10,8 +10,8 @@ The extension's original code and documentation are licensed under the
 ## LightRAG and its WebUI
 
 - Upstream: <https://github.com/HKUDS/LightRAG>
-- Pinned source: [`28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c`](https://github.com/HKUDS/LightRAG/tree/28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c), version 1.5.7.
-- License: [MIT at that revision](https://github.com/HKUDS/LightRAG/blob/28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c/LICENSE).
+- Pinned source: [`7169588d0a27f86d30e5de48c60301a899e61b93`](https://github.com/HKUDS/LightRAG/tree/7169588d0a27f86d30e5de48c60301a899e61b93), version 1.5.8.
+- License: [MIT at that revision](https://github.com/HKUDS/LightRAG/blob/7169588d0a27f86d30e5de48c60301a899e61b93/LICENSE).
 - Use: `frontend.patch` modifies the upstream WebUI and contains upstream
   context lines. The build fetches that exact source and applies the patch.
   The worker integrates with the upstream Python server in the pinned base

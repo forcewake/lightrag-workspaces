@@ -18,7 +18,7 @@ A community extension for [HKUDS/LightRAG](https://github.com/HKUDS/LightRAG) th
 - **Explicit creation through UI and API**, with durable idempotent operations and immutable workspace IDs.
 - **Two explicit API selectors:** `/workspaces/<id>/…` or the `LIGHTRAG-WORKSPACE` request header.
 - **Workers loaded on demand**, a bounded active pool, idle eviction, and protection for active requests and streams.
-- **Existing directory names preserved**, with startup compatibility writes disabled and unfinished legacy imports held for inspection.
+- **Existing directory names preserved**, with unfinished imports held for inspection. On first access the worker records embedding compatibility metadata in its configuration store.
 - **Lower transient vector-loading memory** through a bounded loader for the pinned NanoVectorDB format. Memory admission remains an estimate; set a container limit.
 - **PostgreSQL + VCHORDRQ storage**, including a verified importer for existing JSON, NanoVectorDB, and GraphML data. Exact workspace names and both API selectors stay the same.
 
@@ -71,7 +71,7 @@ An old unfinished import queue makes that workspace read-only for changes; compa
 
 | Area | Supported here |
 | --- | --- |
-| Upstream | LightRAG **1.5.7**, source and base image pinned |
+| Upstream | LightRAG **1.5.8**, source and base image pinned |
 | Native Markdown tables | Literal column headers included before chunking and embedding since **0.2.2**; existing indexes require an explicit reindex |
 | File storage | `JsonKVStorage`, `JsonDocStatusStorage`, `NanoVectorDBStorage`, `NetworkXStorage` |
 | PostgreSQL storage | `PGKVStorage`, `PGDocStatusStorage`, `PGVectorStorage` with `VCHORDRQ`, `PGTableGraphStorage` |
@@ -96,7 +96,7 @@ uv run --frozen python -m unittest discover -s tests -v
 uv run --frozen python -m unittest test_worker -v
 ```
 
-The Docker build rebuilds the upstream UI from pinned source with **Bun 1.3.3**, applies `frontend.patch`, and runs its tests, type checks, lint, and production build. The [development guide](docs/development.md) explains local frontend builds, regression tests, and documentation preview. See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [the release checklist](docs/releasing.md) to prepare an upgrade.
+The Docker build rebuilds the upstream UI from pinned source with **Bun 1.4.5**, applies `frontend.patch`, and runs its tests, type checks, lint, and production build. The [development guide](docs/development.md) explains local frontend builds, regression tests, and documentation preview. See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [the release checklist](docs/releasing.md) to prepare an upgrade.
 
 ## Attribution and license
 

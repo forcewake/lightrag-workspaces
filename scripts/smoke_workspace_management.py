@@ -26,6 +26,11 @@ from smoke_postgres import DIMENSION, MODEL, WORKSPACES, check, fake_provider, h
 from postgres_backend import REQUIRED_TABLES, load_workspace_manifest, postgres_connection_kwargs, vector_table_names
 
 
+def config_keys(workspaces):
+    return {f"{name}/embedding/{target}" for name in workspaces
+            for target in ("entities", "relationships", "chunks")}
+
+
 async def fingerprint(connection, tables, *, details=False):
     contents = {}
     for table in sorted(tables):
@@ -33,6 +38,11 @@ async def fingerprint(connection, tables, *, details=False):
         # Registry receives new rows legitimately; preserve all original ones.
         where = " WHERE workspace=ANY($1::text[])" if table == "lightrag_workspace_registry" else ""
         arguments = [list(WORKSPACES)] if where else []
+        if table == "lightrag_config":
+            # New workers claim only their own three keys; fingerprint every
+            # other row, including the original keys and deployment identity.
+            where = " WHERE NOT (id=ANY($1::text[]))"
+            arguments = [sorted(config_keys(("Management-new", "Management_new")))]
         contents[table] = await connection.fetchval(
             "SELECT coalesce(jsonb_agg(value ORDER BY value::text),'[]'::jsonb)::text FROM "
             f"(SELECT to_jsonb(t) value FROM {name} t{where}) rows", *arguments)
@@ -72,25 +82,29 @@ async def run_checks(base, control, receipt):
     original_tables = [row["tablename"] for row in await observer.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")]
     raw_migration = await fingerprint(observer, original_tables, details=True)
     original_manifests = hashes(control)
-    # Model an already-running 0.2.3 installation, not an imported database
-    # that has never been opened by the native runtime. The pinned upstream
-    # PostgreSQLDB.check_tables() adds conditional shared secondary indexes on
-    # first-ever startup. Actual diagnostic runs identified exactly 24 added
-    # indexes, with no changed rows/columns or removed indexes. Bootstrap that
-    # existing runtime explicitly before establishing the preservation oracle.
+    # Establish the native schema indexes and first-start embedding baselines
+    # before fingerprinting the fixture as an existing deployment.
     bootstrap = WorkerManager(config)
     try:
         await bootstrap.start()
-        async with bootstrap.lease(WORKSPACES[0]):
-            pass
+        for name in WORKSPACES:
+            async with bootstrap.lease(name):
+                pass
     finally:
         await bootstrap.stop()
     check(receipt, "pinned pre-existing runtime fixture completely stopped", not bootstrap.workers)
     original_snapshot = await fingerprint(observer, original_tables, details=True)
     bootstrap_difference = explain_difference(raw_migration, original_snapshot)
     receipt["existing_runtime_fixture_bootstrap"] = bootstrap_difference
-    check(receipt, "existing-runtime fixture bootstrap preserves every original row and column", not bootstrap_difference["changed_table_contents"] and not bootstrap_difference["columns_added"] and not bootstrap_difference["columns_removed"])
-    check(receipt, "existing-runtime fixture bootstrap only adds shared secondary indexes", not bootstrap_difference["indexes_removed"] and all(row["tablename"] in REQUIRED_TABLES for row in bootstrap_difference["indexes_added"]))
+    expected_keys = {"$meta/storage_identity"} | config_keys(WORKSPACES)
+    observed_keys = {row["id"] for row in await observer.fetch("SELECT id FROM lightrag_config")}
+    check(receipt, "bootstrap only adopts expected configuration keys in an empty configuration table",
+          raw_migration["payload"]["contents"]["lightrag_config"] == "[]" and observed_keys == expected_keys)
+    check(receipt, "bootstrap preserves every original corpus row and column",
+          set(bootstrap_difference["changed_table_contents"]) == {"lightrag_config"}
+          and not bootstrap_difference["columns_added"] and not bootstrap_difference["columns_removed"])
+    check(receipt, "bootstrap only adds shared secondary indexes", not bootstrap_difference["indexes_removed"]
+          and all(row["tablename"] in (*REQUIRED_TABLES, "lightrag_config") for row in bootstrap_difference["indexes_added"]))
     check(receipt, "existing-runtime fixture bootstrap preserves original registration files", all(hashes(control).get(name) == value for name, value in original_manifests.items()))
     original_fingerprint = original_snapshot["sha256"]
     manager = WorkerManager(config)
@@ -148,6 +162,9 @@ async def run_checks(base, control, receipt):
                     check(receipt, name + " native worker starts through header", selected.status_code == 200 and selected.headers.get("X-LightRAG-Workspace") == name)
                     docs = await client.get(f"/workspaces/{name}/docs")
                     check(receipt, name + " scoped API docs remain correct", docs.status_code == 200 and f"/workspaces/{name}/openapi.json" in docs.text)
+                new_keys = {row["id"] for row in await observer.fetch("SELECT id FROM lightrag_config")}
+                check(receipt, "new cold workers each adopt three independent configuration keys",
+                      new_keys == expected_keys | config_keys(("Management-new", "Management_new")))
                 after_startup = await fingerprint(observer, original_tables, details=True)
                 if after_startup["sha256"] != original_fingerprint:
                     receipt["cold_startup_difference"] = explain_difference(original_snapshot, after_startup)

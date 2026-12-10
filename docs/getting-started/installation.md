@@ -34,7 +34,7 @@ docker compose run --rm --no-deps --entrypoint python lightrag /opt/lightrag-mul
 docker compose up -d
 ```
 
-The build starts from a pinned upstream image. A separate source stage fetches the pinned UI commit, applies `frontend.patch`, installs its frozen dependency lockfile with Bun 1.3.3, and runs tests, type checks, lint, and the production build. Build time and downloads depend on the machine and cache.
+The build starts from a pinned upstream image. A separate source stage fetches the pinned UI commit, applies `frontend.patch`, installs its frozen dependency lockfile with Bun 1.4.5, and runs tests, type checks, lint, and the production build. Build time and downloads depend on the machine and cache.
 
 The initializer creates an explicitly named empty corpus directory. Discovery never creates a workspace just because an API client supplies a name.
 
@@ -54,7 +54,7 @@ Open [the admin interface](http://localhost:9621/webui/). The retrieval-focused 
 
 Compose binds to `127.0.0.1` by default. For another machine, prefer an authenticated TLS reverse proxy or a private tunnel. If you deliberately change `BIND_ADDRESS`, configure upstream authentication and network controls first.
 
-Set `LIGHTRAG_API_KEY` for API-key authentication, or configure upstream account authentication with a fresh `TOKEN_SECRET`. Workspace selection itself grants no per-workspace permissions. The discovery list and browser shell are served by the gateway; treat workspace names and counts as instance-visible metadata.
+For a protected deployment, set `AUTH_ACCOUNTS` and a persistent random `TOKEN_SECRET` for the WebUI, and `LIGHTRAG_API_KEY` for programmatic clients. See [authentication](../reference/configuration.md#authentication). Workspace selection itself grants no per-workspace permissions. The discovery list and browser shell are served by the gateway; treat workspace names and counts as instance-visible metadata.
 
 For a remote SSH host, a local tunnel keeps the default bind:
 

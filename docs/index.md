@@ -27,7 +27,7 @@ LightRAG Workspaces adds a workspace selector and explicit API routing to the pi
 
 ## Know the supported boundary
 
-This is an independent community extension for **LightRAG 1.5.7**, with source and image pinned. It supports the file-backed `JsonKVStorage`, `JsonDocStatusStorage`, `NanoVectorDBStorage`, and `NetworkXStorage` combination, or the documented PostgreSQL + VCHORDRQ combination with ordinary PostgreSQL graph tables.
+This is an independent community extension for **LightRAG 1.5.8**, with source and image pinned. It supports the file-backed `JsonKVStorage`, `JsonDocStatusStorage`, `NanoVectorDBStorage`, and `NetworkXStorage` combination, or the documented PostgreSQL + VCHORDRQ combination with ordinary PostgreSQL graph tables.
 
 Workspace selection separates corpus data and worker processes. It does **not** create per-workspace user permissions. Authentication and provider configuration are shared across the instance. The default Compose configuration listens only on localhost.
 

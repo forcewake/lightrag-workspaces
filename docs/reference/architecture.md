@@ -44,7 +44,7 @@ A provider's model context window, rate limits, timeouts, and account capacity s
 
 ## Preserving legacy data
 
-The extension is pinned to LightRAG 1.5.7 and intercepts known startup compatibility hooks. It keeps exact directory names, avoids automatic ingestion resume, and adapts known legacy cache records in memory without persisting that adaptation at startup.
+The extension is pinned to LightRAG 1.5.8 and intercepts known startup compatibility hooks. It keeps exact directory names, avoids automatic ingestion resume, and adapts known legacy cache records in memory without persisting that adaptation at startup.
 
 This is not a general migration engine. New explicit uploads, queries, and deletions can write indexes, source artifacts, or caches according to upstream behavior. Old deletion and reprocessing paths may require metadata anchors absent from legacy documents. Review and test those operations separately on a copy.
 

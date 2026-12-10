@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -174,6 +175,16 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         for expected in ("apiPrefix", "/workspaces/research", "workspaceId", "research",
                          "defaultWorkspace", "default", "workspaces"):
             self.assertIn(expected, response.text)
+        self.assertEqual(self.manager.leases, [])
+
+    async def test_both_entries_advertise_account_storage_without_credentials(self):
+        for accounts, enabled in (("", False), ("alice:fixture-password", True)):
+            with patch.dict(os.environ, {"AUTH_ACCOUNTS": accounts, "LIGHTRAG_API_KEY": "fixture-api-key"}):
+                for entry in ("webui", "workspace"):
+                    result = await self.client.get(f"/workspaces/research/{entry}/")
+                    self.assertIn('"accountSessions": ' + json.dumps(enabled), result.text)
+                    self.assertNotIn("fixture-password", result.text)
+                    self.assertNotIn("fixture-api-key", result.text)
         self.assertEqual(self.manager.leases, [])
 
     async def test_default_and_explicit_routes_reach_the_selected_backend(self):

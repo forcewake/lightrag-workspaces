@@ -4,7 +4,7 @@ LightRAG Workspaces is an independent community extension. The extension's origi
 
 ## LightRAG
 
-The engine and patched browser interface are built on [HKUDS/LightRAG](https://github.com/HKUDS/LightRAG), pinned to source commit `28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c`, version 1.5.7. The upstream MIT notice is retained in the repository's `THIRD_PARTY_NOTICES.md` and copied into the container.
+The engine and patched browser interface are built on [HKUDS/LightRAG](https://github.com/HKUDS/LightRAG), pinned to source commit `7169588d0a27f86d30e5de48c60301a899e61b93`, version 1.5.8. The upstream MIT notice is retained in the repository's `THIRD_PARTY_NOTICES.md` and copied into the container.
 
 The bounded vector loader integrates with [nano-vectordb](https://github.com/gusye1234/nano-vectordb) 0.0.4.3. See the repository's third-party notices for its published license declaration and the distribution boundary.
 

@@ -584,6 +584,9 @@ class Migration:
             for key, value in expected.items():
                 actual = stored[key]
                 if key == "content_vector":
+                    # pgvector 0.5 returns Vector; earlier codecs returned ndarray.
+                    if hasattr(actual, "to_numpy"):
+                        actual = actual.to_numpy()
                     if actual.dtype != np.float32 or actual.tobytes() != np.asarray(value, dtype=np.float32).tobytes():
                         raise ValueError("float32 vector bits changed")
                 elif key in JSON_COLUMNS and not (key == "chunk_ids" and table in self.tables.values()):

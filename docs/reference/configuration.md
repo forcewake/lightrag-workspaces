@@ -118,15 +118,15 @@ CHUNK_P_SIZE=2000
 CHUNK_P_OVERLAP_SIZE=100
 ```
 
-Read [file processing](../guides/file-processing.md) before changing ingestion behavior. Upstream exposes additional chunk, parser, embedding, and role options; see its [pinned example configuration](https://github.com/HKUDS/LightRAG/blob/28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c/env.example) rather than copying options from a moving branch.
+Read [file processing](../guides/file-processing.md) before changing ingestion behavior. Upstream exposes additional chunk, parser, embedding, and role options; see its [pinned example configuration](https://github.com/HKUDS/LightRAG/blob/7169588d0a27f86d30e5de48c60301a899e61b93/env.example) rather than copying options from a moving branch.
 
 ## Authentication
 
 `LIGHTRAG_API_KEY` configures upstream API-key authentication. `AUTH_ACCOUNTS`, `TOKEN_SECRET`, and related upstream JWT settings configure account authentication. Use fresh secrets and preserve them privately with the deployment.
 
-When enabling the key, also set `WHITELIST_PATHS=/health`. The upstream default includes `/api/*`, which otherwise leaves the Ollama-compatible endpoints exempt from API-key checks. Send the key in `X-API-Key` for protected requests, including workspace management. Liveness checks continue to use the public `/livez` endpoint.
+For a protected browser interface, configure `AUTH_ACCOUNTS` and a persistent random `TOKEN_SECRET` of at least 32 bytes. Open a workspace and sign in with the account. Keep `LIGHTRAG_API_KEY` for API clients, including Ollama-compatible clients. With only an API key configured, the protected browser UI has no account to sign in with. Workspace-specific conversations and settings stay in their original browser profiles.
 
-Both interfaces store a single API key for this browser origin, so switching workspaces does not require entering it again. Clearing or changing it updates other open tabs. Account tokens, conversation histories and query settings retain their existing scope. A different hostname, scheme or port is a different origin and needs its own key entry.
+Keep the whitelist narrow, for example `WHITELIST_PATHS=/health`. Send `X-API-Key` for ordinary programmatic requests and for workspace management. The public `/livez` endpoint serves the container health check.
 
 The gateway does not implement per-workspace permissions or independently authenticate discovery and UI-shell responses. A worker can be cold-started before upstream rejects an unauthenticated API request. A shared authenticated instance is still one trust domain. For untrusted exposure, put authentication in front of the **whole origin**, including discovery and static UI, and retain network controls. Keep the localhost bind unless you have deliberately designed this access boundary.
 

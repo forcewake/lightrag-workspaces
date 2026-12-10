@@ -753,6 +753,7 @@ def create_app(config: Config, manager: Any = None, transport: Any = None) -> Fa
                 html_name = "index.html" if entry == "webui" else "workspace.html"
                 html = (config.static_root / html_name).read_text()
                 runtime = {"apiPrefix": prefix, "workspaceId": selected,
+                           "accountSessions": bool(os.environ.get("AUTH_ACCOUNTS", "").strip()),
                            "defaultWorkspace": config.default_workspace,
                            "legacyStorageWorkspace": config.legacy_storage_workspace or config.default_workspace,
                            "workspaces": inventory, "capabilities": CAPABILITIES if management else {}}

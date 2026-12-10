@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run one existing LightRAG 1.5.7 workspace in its own process.
+"""Run one existing LightRAG 1.5.8 workspace in its own process.
 
-The public workspace name selects a directory; LightRAG's internal namespace
-stays empty so legacy names (including hyphens) are never rewritten. Starting a
-worker neither resumes ingestion nor performs compatibility writes. Normal
+Each worker owns one public workspace and its upload directory. File storage
+retains its legacy empty namespace. PostgreSQL keeps its migrated data namespace
+and records configuration under the exact public ID. Startup adopts embedding
+baselines and persists its deployment anchor without backfilling the corpus. Normal
 explicit API operations retain their upstream behavior.
 
 Legacy graph/vector retrieval remains available without the auxiliary backfill.
@@ -34,12 +35,11 @@ from postgres_backend import (
     POSTGRES_STORAGES, configure_postgres_workspace, install_postgres_vector_namespace, selected_backend,
     validate_postgres_readiness,
 )
-from table_headers import install_table_header_preservation
 from postgres_startup import install_postgres_graph_startup
 
 
 WORKSPACE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
-SUPPORTED_VERSION = "1.5.7"
+SUPPORTED_VERSION = "1.5.8"
 DEFAULT_RUNTIME_ROOT = "/app/data/workspace-runtime"
 SUPPORTED_NANO_VERSION = "0.0.4.3"
 
@@ -376,7 +376,7 @@ def flatten_legacy_cache(data: dict[str, Any], make_key: Callable[..., str]) -> 
 
 
 def install_startup_preservation(*, file_backends: bool = True) -> None:
-    """Patch only 1.5.7 startup compatibility hooks, keeping API writes intact."""
+    """Patch only 1.5.8 startup compatibility hooks, keeping API writes intact."""
     from lightrag import __version__
     from lightrag.storage_migrations import _StorageMigrationMixin
     from lightrag.utils import logger
@@ -447,7 +447,10 @@ def identify_app(app: Any, workspace_id: str) -> None:
             if isinstance(result, dict):
                 result = dict(result)
                 result["selected_workspace_id"] = workspace_id
-                result["startup_compatibility_writes"] = False
+                # This is the startup policy. The upstream identity and
+                # embedding baselines may be written on their first adoption.
+                result["startup_compatibility_writes"] = True
+                result["startup_corpus_backfills"] = False
             return result
 
         route.dependant.call = health_with_identity
@@ -497,7 +500,6 @@ def run_worker(args: argparse.Namespace) -> None:
         # LightRAG initializes its own parser lazily. Do not feed it our argv.
         sys.argv = ["lightrag-server"]
         install_startup_preservation(file_backends=backend == "file")
-        install_table_header_preservation()
         if backend == "file":
             install_bounded_nano_loader()
         else:
@@ -509,6 +511,18 @@ def run_worker(args: argparse.Namespace) -> None:
         from lightrag import ROLES
         import uvicorn
 
+        # The server CLI normalizes punctuation in WORKSPACE. The API accepts
+        # the already validated exact ID, which keeps e.g. a-b and a_b in
+        # distinct configuration rows. PG business stores still bind to their
+        # original POSTGRES_WORKSPACE. DocumentManager appends the ID once;
+        # the pipeline reads INPUT_DIR from the environment, already scoped.
+        if backend == "postgres":
+            global_args.workspace = args.workspace_id
+            global_args.input_dir = str(input_directory.parent)
+            os.environ["WORKSPACE"] = args.workspace_id
+        expected_config = "PGKVStorage" if backend == "postgres" else "JsonKVStorage"
+        if global_args.config_storage and global_args.config_storage != expected_config:
+            raise RuntimeError(f"Worker requires config_storage={expected_config} for {backend} workspace isolation")
         expected_storages = POSTGRES_STORAGES if backend == "postgres" else {
             "kv_storage": "JsonKVStorage",
             "doc_status_storage": "JsonDocStatusStorage",

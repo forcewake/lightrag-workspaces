@@ -148,11 +148,11 @@ def install_postgres_graph_startup(manifest: Mapping[str, Any]) -> bool:
     from lightrag.kg.shared_storage import get_data_init_lock
     from lightrag.utils import logger
 
-    if (__version__ != "1.5.7"
+    if (__version__ != "1.5.8"
             or not inspect.iscoroutinefunction(PGTableGraphStorage.initialize)
             or not inspect.iscoroutinefunction(PGTableGraphStorage.finalize)
             or not inspect.iscoroutinefunction(PostgreSQLDB._run_with_retry)):
-        raise RuntimeError("PostgreSQL graph startup hook requires pinned LightRAG 1.5.7")
+        raise RuntimeError("PostgreSQL graph startup hook requires pinned LightRAG 1.5.8")
     current = PGTableGraphStorage.initialize
     original = getattr(current, _ORIGINAL_ATTRIBUTE, current)
     try:

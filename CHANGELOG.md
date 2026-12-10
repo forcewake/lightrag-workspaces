@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+- Update the runtime and both workspace interfaces to LightRAG 1.5.8. Protected browser sessions use account login. Existing API clients can keep their shared key.
+- Preserve exact workspace IDs, search in the selector, scoped API routes and existing corpus storage. Verify embedding compatibility on a restored copy before upgrading an installation.
 
 - Backup retention no longer treats a broad parent-directory mount in a positively stopped container as a reference to every nested backup. Direct backup mounts, mounts inside a backup, and overlapping mounts in active or uncertain container states still block deletion. This host-side helper fix does not require an application or database restart.
 

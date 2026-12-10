@@ -110,6 +110,10 @@ Successful fixture containers are removed; private restored files and receipts r
 
 ## Update and roll back the application
 
+When upgrading from 0.3.x, follow [the 1.5.8 adoption procedure](existing-data.md#upgrade-from-03x-to-04). The image-only updater preserves the existing environment. An API-key-only installation therefore needs an explicit account and signing secret in its deployment configuration for browser login. Rehearse this configuration change on the restored copy.
+
+Before testing an offline restore of a 0.4.x production backup, open each source workspace once with its real embedding service and verify its three embedding baselines. Back up the full control tree and database together. An offline drill cannot adopt existing vectors that still need the model to establish compatibility.
+
 Build from the exact source revision or pull a verified published image by digest. Run the repository's container/worker/PostgreSQL checks against that image and create a private acceptance receipt:
 
 ```json
@@ -223,6 +227,8 @@ run_ops retention --keep 3 --apply
 The Docker socket grants host-level control; this is a trusted administrator tool. The operator's `--network none` still allows Docker-exec communication over the mounted socket. For an update with HTTP quality suites, use a separately reviewed operator network that can reach the explicitly pinned origin. For restore drills, Docker needs the drill paths visible through the same backup-root bind.
 
 Use the installed Unraid scheduling mechanism to run this wrapper daily at 03:00 in the operator's chosen host timezone (for example, `Europe/Amsterdam`). A host crontab entry is `0 3 * * * /absolute/private/backup-wrapper.sh`; installation/persistence depends on the Unraid mechanism already in use. Do not assume `CRON_TZ` support. Route exit status and private logs to the existing monitoring channel. A JSON schedule record can retain the wrapper path, image digest, host timezone, cron expression, retention count, last success, and last restore drill. Verify one actual run before enabling recurrence.
+
+Store immutable copies of the backup and restore receipts referenced by a scheduler checksum manifest outside the rotating bundle directories. A later rotation can then retire the bundle without breaking the next scheduled run. After an application upgrade, refresh the scheduler’s container and image pins, verify the checksum manifest, and run a complete backup cycle.
 
 Retention is opt-in and restricted to this tool's owned, verified `backup-*` bundles under `backup_root`. The newest N, all failed bundles, and every bundle referenced by a drill or update are protected. Legacy backups, private migration folders, and restore directories are never pruning targets. Preview first:
 

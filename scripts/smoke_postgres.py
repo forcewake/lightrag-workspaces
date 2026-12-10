@@ -17,6 +17,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import socket
@@ -58,6 +59,7 @@ def hashes(root: Path) -> dict[str, str]:
 
 
 def seed(source: Path) -> dict:
+    from lightrag.utils import compute_mdhash_id, make_relation_vdb_ids
     import networkx as nx
     import numpy as np
 
@@ -105,9 +107,12 @@ def seed(source: Path) -> dict:
                 if namespace == "chunks":
                     value.update(chunks[f"chunk-shared-{i}"], __id__=f"chunk-shared-{i}")
                 elif namespace == "entities":
-                    value.update(entity_name=(ENTITY, TARGET_ENTITY)[i], source_id=f"chunk-shared-{i}")
+                    label = (ENTITY, TARGET_ENTITY)[i]
+                    value.update(__id__=compute_mdhash_id(label, prefix="ent-"),
+                                 entity_name=label, source_id=f"chunk-shared-{i}")
                 else:
-                    value.update(src_id=ENTITY, tgt_id=TARGET_ENTITY, source_id="chunk-shared-0")
+                    value.update(__id__=make_relation_vdb_ids(ENTITY, TARGET_ENTITY)[0],
+                                 src_id=ENTITY, tgt_id=TARGET_ENTITY, source_id="chunk-shared-0")
                 records.append(value)
             payload = {"embedding_dim": DIMENSION, "data": records,
                        "matrix": base64.b64encode(matrix.tobytes()).decode("ascii")}
@@ -163,7 +168,7 @@ async def storage_checks(control: Path, fixtures: dict, receipt: dict) -> None:
                 for namespace, (records, matrix) in fixtures[name]["vectors"].items():
                     table = vector_table_names(manifest)[namespace]
                     rows = await connection.fetch(f'SELECT id,content_vector FROM "{table}" WHERE workspace=$1', manifest["postgres_workspace"])
-                    readback = {row["id"]: row["content_vector"].astype(np.float32).tobytes() for row in rows}
+                    readback = {row["id"]: row["content_vector"].to_numpy().tobytes() for row in rows}
                     check(receipt, f"{name}: {namespace} every float32 vector is bit-exact",
                           readback == {row["__id__"]: vector.tobytes() for row, vector in zip(records, matrix, strict=True)})
                     results = await vectors[namespace].query("precomputed-only", top_k=1, query_embedding=matrix[0].tolist())
@@ -216,9 +221,17 @@ def fake_provider():
             if isinstance(inputs, str):
                 inputs = [inputs]
             calls.append(len(inputs))
-            vector = [1.0] + [0.0] * (DIMENSION - 1)
+            # Reproduce the embedding that the seed wrote for every sampled
+            # record. Unrelated query / explicit graph-write texts use axis 0.
+            vectors = []
+            for item in inputs:
+                match = re.search(r"(?:synthetic passage|entities|relationships) (\d+)$", item)
+                axis = int(match.group(1)) if match else 0
+                vector = [0.0] * DIMENSION
+                vector[axis] = 1.0
+                vectors.append(vector)
             encoded = {"object": "list", "model": MODEL, "data": [
-                {"object": "embedding", "index": i, "embedding": vector} for i in range(len(inputs))],
+                {"object": "embedding", "index": i, "embedding": vector} for i, vector in enumerate(vectors)],
                 "usage": {"prompt_tokens": 1, "total_tokens": 1}}
             body = json.dumps(encoded).encode()
             self.send_response(200)
@@ -363,6 +376,25 @@ def gateway_checks(base: Path, control: Path, receipt: dict) -> None:
                 check(receipt, f"{name}: API documentation remains workspace-scoped", docs.status_code == 200 and f"/workspaces/{name}/openapi.json" in docs.text)
                 ui = client.get(f"/workspaces/{name}/webui/")
                 check(receipt, f"{name}: UI retains canonical public selection", ui.status_code == 200 and f'"workspaceId": "{name}"' in ui.text)
+            async def baseline_keys():
+                import asyncpg
+                connection = await asyncpg.connect(**postgres_connection_kwargs())
+                try:
+                    rows = await connection.fetch("SELECT id FROM lightrag_config WHERE id LIKE '%/embedding/%'")
+                    return {row["id"] for row in rows}
+                finally:
+                    await connection.close()
+
+            expected_keys = {f"{name}/embedding/{target}" for name in WORKSPACES
+                             for target in ("entities", "relationships", "chunks")}
+            check(receipt, "all three embedding baselines are established independently for each exact ID",
+                  asyncio.run(baseline_keys()) == expected_keys)
+            check(receipt, "each workspace keeps its configuration anchor beside its manifest",
+                  all((control / name / "config_storage_anchor.json").is_file() for name in WORKSPACES))
+            input_root = base / "inputs"
+            check(receipt, "legacy upload directories have exact public IDs with no nested workspace",
+                  {p.relative_to(input_root).as_posix() for p in input_root.rglob("*") if p.is_dir()}
+                  == set(WORKSPACES))
             (control / "unregistered-empty").mkdir()
             check(receipt, "unregistered empty workspace fails closed", client.get("/workspaces/unregistered-empty/health").status_code == 404)
             check(receipt, "unknown workspace fails closed", client.get("/workspaces/unknown/health").status_code == 404)

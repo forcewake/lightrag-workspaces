@@ -5,7 +5,6 @@
 !frontend.patch
 !gateway.py
 !worker.py
-!table_headers.py
 !postgres_backend.py
 !postgres_startup.py
 !postgres_inventory.py

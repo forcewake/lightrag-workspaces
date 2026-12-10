@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inside-container, offline API-key contract check. Synthetic fixtures only.
+"""Inside-container, offline account and API-key contract check. Synthetic fixtures only.
 
 Run the existing image with --network none --memory 4g --cpus 2,
 --pids-limit 512, an owned empty bind/volume at /auth-fixture, this file
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -35,9 +36,9 @@ def check(label, condition):
     print('PASS ' + label, flush=True)
 
 
-def request(path, headers=None, timeout=260):
+def request(path, headers=None, timeout=260, data=None):
     req = urllib.request.Request('http://127.0.0.1:9621' + path,
-                                 headers=headers or {})
+                                 headers=headers or {}, data=data)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
             return response.status, dict(response.headers), response.read()
@@ -64,6 +65,7 @@ def main():
             raise RuntimeError('/auth-fixture must be an owned EMPTY directory')
         owned_empty_fixture = True
         key = secrets.token_urlsafe(48)
+        password = secrets.token_urlsafe(32)
         env = os.environ.copy()
         # Eliminate inherited connection settings before defining the entirely
         # synthetic file-storage process. No real provider/DB value is consumed.
@@ -93,7 +95,7 @@ def main():
             'EMBEDDING_FUNC_MAX_ASYNC': '4', 'MAX_ASYNC_RERANK': '4',
             'MAX_PARALLEL_INSERT': '2', 'RERANK_BINDING': 'null',
             'LIGHTRAG_API_KEY': key, 'WHITELIST_PATHS': '/health',
-            'AUTH_ACCOUNTS': '', 'TOKEN_SECRET': secrets.token_urlsafe(48),
+            'AUTH_ACCOUNTS': 'operator:' + password, 'TOKEN_SECRET': secrets.token_urlsafe(48),
             'PYTHONPATH': '/opt/lightrag-multiworkspace:/app',
         })
         for workspace in WORKSPACES:
@@ -137,6 +139,13 @@ def main():
             check('management missing key denied: ' + path, request(path)[0] == 401)
             check('management wrong key denied: ' + path, request(path, bad)[0] == 401)
             check('management correct key accepted: ' + path, request(path, good)[0] == 200)
+        # Sign in once, exactly as the native form does. Switching workspace
+        # must preserve the account session without sending the service key.
+        login_form = urllib.parse.urlencode({'username': 'operator', 'password': password}).encode()
+        login = request('/workspaces/default/login', data=login_form)
+        check('native form login returns an account JWT', login[0] == 200 and
+              body(login).get('auth_mode') == 'enabled' and bool(body(login).get('access_token')))
+        session = {'Authorization': 'Bearer ' + body(login)['access_token']}
         for workspace in WORKSPACES:
             prefix = '/workspaces/' + workspace
             public_health = request(prefix + '/health')
@@ -144,25 +153,23 @@ def main():
                   public_health[0] == 200 and body(public_health).get('status') == 'healthy'
                   and 'configuration' not in body(public_health))
             auth_status = request(prefix + '/auth-status')
-            guest_token = body(auth_status).get('access_token')
-            check('guest UI bootstrap remains available: ' + workspace,
-                  auth_status[0] == 200 and bool(guest_token)
-                  and body(auth_status).get('auth_configured') is False)
-            guest = {'Authorization': 'Bearer ' + guest_token}
+            discovery = body(auth_status)
+            check('both credentials configured, public discovery returns no token: ' + workspace,
+                  auth_status[0] == 200 and discovery.get('auth_configured') is True
+                  and discovery.get('api_key_configured') is True and 'access_token' not in discovery)
             for route in ('/auth/verify', '/documents/status_counts', '/graph/label/list',
                           '/api/tags', '/api/version'):
                 path = prefix + route
-                check('missing key denied: ' + path, request(path)[0] == 403)
-                check('wrong key denied: ' + path, request(path, bad)[0] == 403)
-                check('guest token alone denied: ' + path, request(path, guest)[0] == 403)
-                accepted = request(path, good)
-                check('correct key accepted: ' + path,
-                      accepted[0] == 200 and accepted[1].get('x-lightrag-workspace',
-                          accepted[1].get('X-LightRAG-Workspace')) == workspace)
-            check('browser guest token plus API key accepted: ' + workspace,
-                  request(prefix + '/auth/verify', {**guest, **good})[0] == 200)
-            check('management guest token alone denied: ' + workspace,
-                  request(prefix + '/status', guest)[0] == 401)
+                check('missing credential denied: ' + path, request(path)[0] in (401, 403))
+                check('incorrect key denied: ' + path, request(path, bad)[0] in (401, 403))
+                for label, credential in (('API key', good), ('account session', session)):
+                    accepted = request(path, credential)
+                    check(label + ' accepted: ' + path,
+                          accepted[0] == 200 and accepted[1].get('x-lightrag-workspace',
+                              accepted[1].get('X-LightRAG-Workspace')) == workspace)
+            management = request(prefix + '/status', session)
+            check('account can use selected workspace management: ' + workspace,
+                  management[0] == 200 and body(management).get('id') == workspace)
             selected = request('/auth/verify', {**good, 'LIGHTRAG-WORKSPACE': workspace})
             check('header workspace selection forwards key: ' + workspace,
                   selected[0] == 200 and selected[1].get('x-lightrag-workspace',

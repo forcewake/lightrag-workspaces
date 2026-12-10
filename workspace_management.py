@@ -132,7 +132,7 @@ def _upstream_auth_handler():
     try:
         sys.argv = [arguments[0]]
         from lightrag import __version__
-        if __version__ != "1.5.7":
+        if __version__ != "1.5.8":
             raise RuntimeError("Unsupported authentication adapter")
         from lightrag.api.auth import auth_handler
         return auth_handler
@@ -165,7 +165,7 @@ def authenticate(request: Request) -> None:
     key = os.environ.get("LIGHTRAG_API_KEY", "")
     accounts = os.environ.get("AUTH_ACCOUNTS", "")
     supplied = request.headers.get("X-API-Key", "")
-    if key and supplied and hmac.compare_digest(key, supplied):
+    if key and supplied and hmac.compare_digest(key.encode("utf-8"), supplied.encode("utf-8")):
         return
     if not key and not accounts:
         return
@@ -490,7 +490,7 @@ async def create_postgres_namespace(config: Any, operation: dict[str, Any], *, c
                 if await connection.fetchval("SELECT to_regclass($1) IS NOT NULL", "public." + table):
                     raise failure(409, "workspace_database_conflict", "A requested vector table already exists.")
             from lightrag import __version__
-            if __version__ != "1.5.7":
+            if __version__ != "1.5.8":
                 raise failure(409, "unsupported_native_schema", "Creation requires the pinned native schema version.")
             from lightrag.kg.postgres_impl import TABLES, _safe_index_name
             bases = {"chunks": "LIGHTRAG_VDB_CHUNKS", "entities": "LIGHTRAG_VDB_ENTITY", "relationships": "LIGHTRAG_VDB_RELATION"}
