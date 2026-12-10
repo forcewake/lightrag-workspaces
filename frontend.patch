@@ -1,20 +1,20 @@
 diff --git a/lightrag_webui/src/App.tsx b/lightrag_webui/src/App.tsx
-index 7068c52..dda1247 100644
+index 04de7cf9f660e523f68f5d944fbc896ad9bd5aa7..984b5530d8b78fa5e5c34b5b88b81af92278fe63 100644
 --- a/lightrag_webui/src/App.tsx
 +++ b/lightrag_webui/src/App.tsx
-@@ -19,6 +19,9 @@ import {
+@@ -17,6 +17,9 @@ import {
+ } from '@/lib/versionCheckCache'
  import SiteHeader from '@/features/SiteHeader'
- import { InvalidApiKeyError, RequireApiKeError } from '@/api/lightrag'
  import { ZapIcon } from 'lucide-react'
 +import WorkspaceOpening from '@/components/WorkspaceOpening'
 +import { getRuntimeWorkspaceConfig } from '@/lib/runtimeConfig'
 +import { isWorkspaceBootstrapError, type WorkspaceBootstrapError } from '@/api/errors'
-
+ 
  import GraphViewer from '@/features/GraphViewer'
  import DocumentManager from '@/features/DocumentManager'
-@@ -34,12 +37,14 @@ function App() {
+@@ -31,12 +34,14 @@ function App() {
+   const enableHealthCheck = useSettingsStore.use.enableHealthCheck()
    const currentTab = useSettingsStore.use.currentTab()
-   const [apiKeyAlertOpen, setApiKeyAlertOpen] = useState(false)
    const [initializing, setInitializing] = useState(true) // Add initializing state
 +  const [workspaceError, setWorkspaceError] = useState<WorkspaceBootstrapError | null>(null)
    // Bumped by the cross-tab identity watch: remounting the retrieval view
@@ -24,11 +24,11 @@ index 7068c52..dda1247 100644
    const healthCheckInitializedRef = useRef(false); // Prevent duplicate health checks in Vite dev mode
    const pageRestoreGeneration = usePageRestoreGeneration()
 +  const gatewayWorkspaceId = getRuntimeWorkspaceConfig()?.workspaceId
-
-   const handleApiKeyAlertOpenChange = useCallback((open: boolean) => {
-     setApiKeyAlertOpen(open)
-@@ -64,6 +69,9 @@ function App() {
-
+ 
+   // Track component mount status with useRef
+   const isMountedRef = useRef(true);
+@@ -54,6 +59,9 @@ function App() {
+ 
    // Health check - can be disabled
    useEffect(() => {
 +    // Auth bootstrap already waits for the cold worker. Starting a short
@@ -37,16 +37,16 @@ index 7068c52..dda1247 100644
      // Health check function
      const performHealthCheck = async () => {
        try {
-@@ -104,7 +112,7 @@ function App() {
+@@ -92,7 +100,7 @@ function App() {
      return () => {
        useBackendState.getState().clearHealthCheckTimer();
      };
--  }, [enableHealthCheck, apiKeyAlertOpen, pageRestoreGeneration]);
-+  }, [enableHealthCheck, apiKeyAlertOpen, pageRestoreGeneration, gatewayWorkspaceId, initializing, workspaceError]);
-
+-  }, [enableHealthCheck, pageRestoreGeneration]);
++  }, [enableHealthCheck, pageRestoreGeneration, gatewayWorkspaceId, initializing, workspaceError]);
+ 
    // Version check - independent and executed only once
    useEffect(() => {
-@@ -158,6 +166,7 @@ function App() {
+@@ -146,6 +154,7 @@ function App() {
          markVersionCheckedFromLogin();
        } catch (error) {
          console.error('Failed to get version info:', error);
@@ -54,7 +54,7 @@ index 7068c52..dda1247 100644
        } finally {
          // Ensure initializing is set to false even if there's an error
          setInitializing(false);
-@@ -186,7 +195,7 @@ function App() {
+@@ -164,7 +173,7 @@ function App() {
    return (
      <ThemeProvider>
        <TabVisibilityProvider>
@@ -64,7 +64,7 @@ index 7068c52..dda1247 100644
            <div className="flex h-screen w-screen flex-col">
              {/* Simplified header during initialization - matches SiteHeader structure */}
 diff --git a/lightrag_webui/src/api/errors.ts b/lightrag_webui/src/api/errors.ts
-index d88c7d7..2733b26 100644
+index d88c7d796eb8731cefd20a596015feb3bdcb2a3c..2733b262d7c0521849adabc9ad10e5278f1658b3 100644
 --- a/lightrag_webui/src/api/errors.ts
 +++ b/lightrag_webui/src/api/errors.ts
 @@ -25,3 +25,22 @@ export function isAuthenticationRequiredError(
@@ -90,159 +90,11 @@ index d88c7d7..2733b26 100644
 +  return error instanceof WorkspaceBootstrapError ||
 +    (error instanceof Error && error.name === 'WorkspaceBootstrapError')
 +}
-diff --git a/lightrag_webui/src/api/lightrag-stream.test.ts b/lightrag_webui/src/api/lightrag-stream.test.ts
-index e7f67f3..200177a 100644
---- a/lightrag_webui/src/api/lightrag-stream.test.ts
-+++ b/lightrag_webui/src/api/lightrag-stream.test.ts
-@@ -1,4 +1,6 @@
- import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
-+import axios from 'axios'
-+import { useApiKeyStore as apiKeyStore } from '@/stores/apiKey'
- // Dependency-free module — safe to import statically before the mocks below.
- import { isAuthenticationRequiredError } from './errors'
-
-@@ -36,10 +38,9 @@ Object.defineProperty(globalThis, 'sessionStorage', {
- // - navigationService.navigateToUnauthenticated is neutralized with a
- //   RESTORABLE spy (mockRestore in afterAll) so the 401 paths under test
- //   don't navigate, while later files still see the real service.
--// The remaining mock.module targets are leaf-ish dependencies where an
--// overlay is sufficient: '@/lib/constants' (spread-real, pins the base URL)
--// and 'axios' (feeds the guest-token refresh; api/lightrag is imported
--// dynamically AFTER this mock so its axios instance is the mocked one).
-+// Only the spread-real constants overlay below remains a module mock. Axios
-+// must stay real so later API tests can exercise its instance interceptors;
-+// guest-token refresh uses a restorable spy on axios.get instead.
- // An OVERLAY on the real module, not a replacement. `mock.module` is global for
- // the whole `bun test` run and is never undone, so a factory returning only the
- // three exports this file needs also deletes every OTHER export of that module
-@@ -56,36 +57,6 @@ mock.module('@/lib/constants', () => ({
-   searchLabelsDefaultLimit: 50,
- }))
-
--// Mock axios — the module calls axios.create() at top level and
--// axios.get() in silentRefreshGuestToken
--mock.module('axios', () => {
--  const instance = {
--    get: () =>
--      Promise.resolve({
--        data: {
--          access_token: 'mock-guest-token',
--          auth_configured: false,
--          core_version: '1.0',
--          api_version: '1.0',
--        },
--        headers: {},
--      }),
--    post: () => Promise.resolve({ data: {}, headers: {} }),
--    interceptors: {
--      request: { use: () => {} },
--      response: { use: () => {} },
--    },
--  }
--  // The default export from axios is the main axios function, which also has
--  // .create, .get, .post, etc. as static methods.
--  const axiosFn: any = () => Promise.resolve({ data: {}, headers: {} })
--  axiosFn.create = () => instance
--  axiosFn.get = instance.get
--  axiosFn.post = instance.post
--  axiosFn.interceptors = instance.interceptors
--  return { default: axiosFn, __esModule: true }
--})
--
- // ---------------------------------------------------------------------------
- // Helpers
- // ---------------------------------------------------------------------------
-@@ -136,8 +107,8 @@ function installFetchMock(
- // Tests
- // ---------------------------------------------------------------------------
-
-+let originalFetch: typeof globalThis.fetch
- let apiModule: typeof import('./lightrag')
--let settingsStore: typeof import('@/stores/settings').useSettingsStore
- let authStore: typeof import('@/stores/state').useAuthStore
-
- // Several suites below intentionally drive queryTextStream's failure branches
-@@ -149,14 +120,23 @@ let authStore: typeof import('@/stores/state').useAuthStore
- let restoreMocks: (() => void) | undefined
-
- beforeAll(async () => {
--  // Dynamic imports AFTER the axios/constants mocks above, so the api module's
--  // axios instance is the mocked one. These are the REAL store and navigation
--  // modules — see the isolation note at the top of this file.
--  settingsStore = (await import('@/stores/settings')).useSettingsStore
-+  originalFetch = globalThis.fetch
-+  // Use the real axios instance and interceptors regardless of test-file order.
-+  // Only the standalone guest-token request is stubbed and restored below.
-   authStore = (await import('@/stores/state')).useAuthStore
-   const { navigationService } = await import('@/services/navigation')
-   apiModule = await import('./lightrag')
-
-+  const axiosGetSpy = spyOn(axios, 'get').mockResolvedValue({
-+    data: {
-+      access_token: 'mock-guest-token',
-+      auth_configured: false,
-+      core_version: '1.0',
-+      api_version: '1.0',
-+    },
-+    headers: {},
-+  })
-+
-   // Restorable, not module-level: the 401 paths under test call this; a
-   // module mock would leak a no-op service into every later test file.
-   const navSpy = spyOn(navigationService, 'navigateToUnauthenticated')
-@@ -164,6 +144,7 @@ beforeAll(async () => {
-   const errorSpy = spyOn(console, 'error').mockImplementation(() => {})
-   const warnSpy = spyOn(console, 'warn').mockImplementation(() => {})
-   restoreMocks = () => {
-+    axiosGetSpy.mockRestore()
-     navSpy.mockRestore()
-     errorSpy.mockRestore()
-     warnSpy.mockRestore()
-@@ -171,14 +152,17 @@ beforeAll(async () => {
- })
-
- afterAll(() => {
-+  globalThis.fetch = originalFetch
-   restoreMocks?.()
- })
-
- afterEach(() => {
-+  // A mock left on global fetch contaminates later spies and their call counts.
-+  globalThis.fetch = originalFetch
-   storageData.clear()
-   // Reset the REAL stores' state this file drives (the guest-retry tests go
-   // through the real login(), which flips isAuthenticated/username too).
--  settingsStore.setState({ apiKey: null })
-+  apiKeyStore.setState({ apiKey: null })
-   authStore.setState({
-     isGuestMode: false,
-     isAuthenticated: false,
-@@ -490,6 +474,20 @@ describe('queryTextStream — network errors', () => {
- })
-
- describe('queryTextStream — auth headers', () => {
-+  test('uses the shared instance key and stops sending it after clear', async () => {
-+    const sent: Record<string, string>[] = []
-+    installFetchMock((_url: string, init?: RequestInit) => {
-+      sent.push(init?.headers as Record<string, string>)
-+      return makeNdjsonResponse(['{"response": "ok"}'])
-+    })
-+    apiKeyStore.getState().setApiKey('shared-synthetic-key')
-+    await apiModule.queryTextStream(makeQueryRequest(), () => {}, () => {})
-+    apiKeyStore.getState().setApiKey(null)
-+    await apiModule.queryTextStream(makeQueryRequest(), () => {}, () => {})
-+    expect(sent[0]['X-API-Key']).toBe('shared-synthetic-key')
-+    expect(sent[1]['X-API-Key']).toBeUndefined()
-+  })
-+
-   test('includes Bearer token when stored', async () => {
-     storageData.set('LIGHTRAG-API-TOKEN', 'test-jwt-token')
-
 diff --git a/lightrag_webui/src/api/lightrag.test.ts b/lightrag_webui/src/api/lightrag.test.ts
-index 890fcbd..1fb6fe3 100644
+index bd12820c6b758a8833bf87937bcd384e0b44950d..d94024dda2d34685075d829086f5f9058dc9c928 100644
 --- a/lightrag_webui/src/api/lightrag.test.ts
 +++ b/lightrag_webui/src/api/lightrag.test.ts
-@@ -366,3 +366,105 @@ describe('ai content notice flag', () => {
+@@ -368,3 +368,105 @@ describe('ai content notice flag', () => {
      expect(useAiContentNoticeStore.getState().enabled).toBe(true)
    })
  })
@@ -337,11 +189,11 @@ index 890fcbd..1fb6fe3 100644
 +      }
 +      for (const error of [new AuthenticationRequiredError(), apiModule.toHttpRequestError(403, 'Forbidden', {})]) {
 +        apiModule.__setAxiosAdapterForTests(async () => { throw error })
-+        expect((await apiModule.getAuthStatus()).auth_configured).toBe(true)
++        await expect(apiModule.getAuthStatus()).rejects.toBeDefined()
 +      }
 +      window.__LIGHTRAG_CONFIG__ = {}
 +      apiModule.__setAxiosAdapterForTests(async () => { throw new Error('Network Error') })
-+      expect((await apiModule.getAuthStatus()).auth_configured).toBe(true)
++      await expect(apiModule.getAuthStatus()).rejects.toBeDefined()
 +    } finally {
 +      window.__LIGHTRAG_CONFIG__ = previousConfig
 +      apiModule.__setAxiosAdapterForTests(undefined)
@@ -349,43 +201,29 @@ index 890fcbd..1fb6fe3 100644
 +  })
 +})
 diff --git a/lightrag_webui/src/api/lightrag.ts b/lightrag_webui/src/api/lightrag.ts
-index 27982d8..f386a05 100644
+index 05c2b8e23a2310c44d3aec01d2fe2a7001905567..b049c1dfe1a7c3ae87304ca8a19120109e3d9064 100644
 --- a/lightrag_webui/src/api/lightrag.ts
 +++ b/lightrag_webui/src/api/lightrag.ts
-@@ -10,11 +10,12 @@ import {
- import type { SupportedFileTypes } from '@/lib/fileTypes'
- import { errorMessage } from '@/lib/utils'
- import { decodeBase64Url } from '@/lib/base64url'
--import { useSettingsStore } from '@/stores/settings'
-+import { useApiKeyStore } from '@/stores/apiKey'
+@@ -15,7 +15,8 @@ import { applyWebUIAuthStatus } from '@/stores/webuiAuth'
  import { useAuthStore } from '@/stores/state'
  import { applyAiContentNoticeFlag } from '@/stores/aiContentNotice'
  import { navigationService } from '@/services/navigation'
 -import { AuthenticationRequiredError, isAuthenticationRequiredError } from '@/api/errors'
 +import { AuthenticationRequiredError, isAuthenticationRequiredError, WorkspaceBootstrapError, isWorkspaceBootstrapError } from '@/api/errors'
 +import { getRuntimeAuthTimeoutMs, getRuntimeWorkspaceConfig } from '@/lib/runtimeConfig'
-
+ 
  // Types
  export type LightragNodeType = {
-@@ -451,7 +452,7 @@ axiosInstance.interceptors.request.use((config) => {
-     return config;
-   }
-
--  const apiKey = useSettingsStore.getState().apiKey
-+  const apiKey = useApiKeyStore.getState().apiKey
-   const token = localStorage.getItem('LIGHTRAG-API-TOKEN');
-
-   // Always include token if it exists, regardless of path
-@@ -473,7 +474,7 @@ axiosInstance.interceptors.request.use((config) => {
+@@ -467,7 +468,7 @@ axiosInstance.interceptors.request.use((config) => {
   * error that must not trip its circuit breaker), and a plain Error left them
   * unable to tell a 404 from a network failure.
   */
 -export type HttpRequestError = Error & { status?: number }
 +export type HttpRequestError = Error & { status?: number; code?: string; retryable?: boolean; retryAfterSeconds?: number }
-
+ 
  export const toHttpRequestError = (
    status: number,
-@@ -485,6 +486,12 @@ export const toHttpRequestError = (
+@@ -479,6 +480,12 @@ export const toHttpRequestError = (
      `${status} ${statusText}\n${JSON.stringify(data)}\n${url}`
    ) as HttpRequestError
    error.status = status
@@ -397,18 +235,23 @@ index 27982d8..f386a05 100644
 +  }
    return error
  }
-
-@@ -779,7 +786,7 @@ async function _readNdjsonStream(
-  * Build auth headers for the streaming fetch request.
-  */
- function _buildStreamHeaders(): HeadersInit {
--  const apiKey = useSettingsStore.getState().apiKey;
-+  const apiKey = useApiKeyStore.getState().apiKey;
-   const token = localStorage.getItem('LIGHTRAG-API-TOKEN');
-   const headers: HeadersInit = {
-     'Content-Type': 'application/json',
-@@ -1062,9 +1069,10 @@ export const deleteDocuments = async (
-
+ 
+@@ -530,7 +537,12 @@ axiosInstance.interceptors.response.use(
+   async (error: AxiosError) => {
+     if (error.response) {
+       // Discovery failures must not recursively refresh or rediscover themselves.
+-      if (error.config?.url === '/auth-status') throw error;
++      if (error.config?.url === '/auth-status') {
++        if (getRuntimeWorkspaceConfig()) {
++          throw toHttpRequestError(error.response.status, error.response.statusText, error.response.data, error.config.url)
++        }
++        throw error;
++      }
+       if (error.response?.status === 401) {
+         const originalRequest = error.config;
+ 
+@@ -1062,9 +1074,10 @@ export const deleteDocuments = async (
+ 
  export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
    try {
 -    // Add a timeout to the request to prevent hanging
@@ -418,34 +261,24 @@ index 27982d8..f386a05 100644
 -      timeout: 5000, // 5 second timeout
 +      timeout: getRuntimeAuthTimeoutMs(),
        headers: {
-         'Accept': 'application/json' // Explicitly request JSON
-       }
-@@ -1075,6 +1083,7 @@ export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
-     const contentType = typeof contentTypeHeader === 'string' ? contentTypeHeader : '';
-     if (contentType.includes('text/html')) {
-       console.warn('Received HTML response instead of JSON for auth-status endpoint');
-+      if (getRuntimeWorkspaceConfig()) throw new WorkspaceBootstrapError('invalid_response')
-       return {
-         auth_configured: true,
-         auth_mode: 'enabled'
-@@ -1109,14 +1118,28 @@ export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
-     // If response data is invalid but we got a response, log it
-     console.warn('Received invalid auth status response:', response.data);
-
-+    if (getRuntimeWorkspaceConfig()) throw new WorkspaceBootstrapError('invalid_response')
-+
-     // Default to auth configured if response is invalid
-     return {
-       auth_configured: true,
-       auth_mode: 'enabled'
-     };
+         'Accept': 'application/json',
+         'X-Skip-Interceptor': 'true'
+@@ -1073,6 +1086,7 @@ export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
+ 
+     const data = response.data;
+     if (!data || typeof data !== 'object' || typeof data.auth_configured !== 'boolean') {
++      if (getRuntimeWorkspaceConfig()) throw new WorkspaceBootstrapError('invalid_response');
+       throw new Error('Invalid authentication discovery response');
+     }
+     if (webuiAuthMode(data) === 'guest' &&
+@@ -1084,6 +1098,18 @@ export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
+     return data;
    } catch (error) {
--    // If the request fails, assume authentication is configured
      console.error('Failed to get auth status:', errorMessage(error));
 +    if (getRuntimeWorkspaceConfig()) {
 +      if (isWorkspaceBootstrapError(error)) throw error
 +      const failure = error as HttpRequestError
-+      // Authentication failures retain the existing sign-in/API-key path.
++      // A genuine authentication failure follows the native sign-in flow.
 +      // Availability failures must never manufacture a credential prompt.
 +      if (!isAuthenticationRequiredError(error) && failure.status !== 401 && failure.status !== 403) {
 +        const reason = failure.code === 'ECONNABORTED' || failure.code === 'ETIMEDOUT' || /timeout/i.test(failure.message || '')
@@ -454,23 +287,20 @@ index 27982d8..f386a05 100644
 +        throw new WorkspaceBootstrapError(reason, failure.status, failure.code, failure.retryable, failure.retryAfterSeconds)
 +      }
 +    }
-+    // Preserve the stock deployment fallback and real authentication failures.
-     return {
-       auth_configured: true,
-       auth_mode: 'enabled'
+     throw error;
+   }
+ }
 diff --git a/lightrag_webui/src/api/workspaces.test.ts b/lightrag_webui/src/api/workspaces.test.ts
 new file mode 100644
-index 0000000..937a808
+index 0000000000000000000000000000000000000000..52f53e271ce01ed1fa255f180d6e0a8a0d229b07
 --- /dev/null
 +++ b/lightrag_webui/src/api/workspaces.test.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,63 @@
 +import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 +import { createWorkspace, getWorkspaceCatalog, getWorkspaceOperation, WorkspaceManagementError } from './workspaces'
 +import { cleanup } from '@testing-library/react'
-+import { useApiKeyStore } from '@/stores/apiKey'
 +
 +let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>> | undefined
-+const originalKey = useApiKeyStore.getState().apiKey
 +const originalToken = localStorage.getItem('LIGHTRAG-API-TOKEN')
 +const originalConfig = window.__LIGHTRAG_CONFIG__
 +// Other files mount shared headers; unmount before installing a process-wide fetch spy.
@@ -478,7 +308,6 @@ index 0000000..937a808
 +afterEach(() => {
 +  cleanup()
 +  fetchSpy?.mockRestore(); fetchSpy = undefined
-+  useApiKeyStore.setState({ apiKey: originalKey })
 +  if (originalToken === null) localStorage.removeItem('LIGHTRAG-API-TOKEN'); else localStorage.setItem('LIGHTRAG-API-TOKEN', originalToken)
 +  window.__LIGHTRAG_CONFIG__ = originalConfig
 +})
@@ -487,14 +316,14 @@ index 0000000..937a808
 +describe('gateway workspace API', () => {
 +  test('discovery stays at gateway root with credentials and never wakes a scoped worker', async () => {
 +    window.__LIGHTRAG_CONFIG__ = { apiPrefix: '/workspaces/research' }
-+    useApiKeyStore.setState({ apiKey: 'test-key' })
 +    localStorage.setItem('LIGHTRAG-API-TOKEN', 'test-session-token')
 +    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (url: RequestInfo | URL, init?: RequestInit) => {
 +      expect(url).toBe('/workspaces')
 +      expect(init?.method).toBe('GET')
 +      expect(init?.cache).toBe('no-store')
 +      expect(init?.credentials).toBe('same-origin')
-+      expect(init?.headers).toMatchObject({ 'X-API-Key': 'test-key', Authorization: 'Bearer test-session-token' })
++      expect(init?.headers).toMatchObject({ Authorization: 'Bearer test-session-token' })
++      expect(init?.headers).not.toHaveProperty('X-API-Key')
 +      expect(init?.body).toBeUndefined()
 +      return response({ workspaces: [], capabilities: {} })
 +    }) as typeof fetch)
@@ -532,12 +361,11 @@ index 0000000..937a808
 +})
 diff --git a/lightrag_webui/src/api/workspaces.ts b/lightrag_webui/src/api/workspaces.ts
 new file mode 100644
-index 0000000..31ba4f6
+index 0000000000000000000000000000000000000000..16dddfb1791bcbd395e441966211e1925b318007
 --- /dev/null
 +++ b/lightrag_webui/src/api/workspaces.ts
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,90 @@
 +import type { RuntimeWorkspace } from '@/lib/runtimeConfig'
-+import { useApiKeyStore } from '@/stores/apiKey'
 +
 +export interface WorkspaceCapabilities {
 +  management?: boolean
@@ -578,8 +406,6 @@ index 0000000..31ba4f6
 +  signal?.addEventListener('abort', abort, { once: true })
 +  if (signal?.aborted) controller.abort()
 +  const headers: Record<string, string> = { Accept: 'application/json' }
-+  const apiKey = useApiKeyStore.getState().apiKey
-+  if (apiKey) headers['X-API-Key'] = apiKey
 +  try {
 +    const token = localStorage.getItem('LIGHTRAG-API-TOKEN')
 +    if (token) headers.Authorization = `Bearer ${token}`
@@ -629,123 +455,58 @@ index 0000000..31ba4f6
 +export function prewarmWorkspace(id: string): Promise<RuntimeWorkspace> {
 +  return request(`/workspaces/${encodeURIComponent(id)}/prewarm`, 'POST')
 +}
-diff --git a/lightrag_webui/src/components/ApiKeyAlert.test.tsx b/lightrag_webui/src/components/ApiKeyAlert.test.tsx
-new file mode 100644
-index 0000000..7adc87e
---- /dev/null
-+++ b/lightrag_webui/src/components/ApiKeyAlert.test.tsx
-@@ -0,0 +1,63 @@
-+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-+import { cleanup, screen, waitFor } from '@testing-library/react'
-+import userEvent from '@testing-library/user-event'
-+import { renderWithProviders } from '@/test/render'
-+import { API_KEY_STORAGE_KEY, createApiKeyStore, useApiKeyStore } from '@/stores/apiKey'
-+import { useBackendState } from '@/stores/state'
-+import ApiKeyAlert from './ApiKeyAlert'
-+
-+const originalKey = useApiKeyStore.getState().apiKey
-+const originalRecord = localStorage.getItem(API_KEY_STORAGE_KEY)
-+beforeEach(() => {
-+  cleanup()
-+  useBackendState.getState().clear()
-+  useApiKeyStore.getState().setApiKey(null)
-+})
-+afterEach(() => {
-+  cleanup()
-+  useBackendState.getState().clear()
-+  useApiKeyStore.setState({ apiKey: originalKey })
-+  if (originalRecord === null) localStorage.removeItem(API_KEY_STORAGE_KEY)
-+  else localStorage.setItem(API_KEY_STORAGE_KEY, originalRecord)
-+})
-+
-+describe('API key dialog shared storage', () => {
-+  test('saves a masked key which is available to another workspace without another entry', async () => {
-+    const closed = mock(() => {})
-+    const user = userEvent.setup()
-+    renderWithProviders(<ApiKeyAlert open onOpenChange={closed} />)
-+    const input = screen.getByPlaceholderText('Enter your API key') as HTMLInputElement
-+    expect(input.type).toBe('password')
-+    await user.type(input, 'synthetic-shared-key')
-+    await user.click(screen.getByRole('button', { name: 'Save' }))
-+    expect(closed).toHaveBeenCalledWith(false, 'save')
-+    expect(useApiKeyStore.getState().apiKey).toBe('synthetic-shared-key')
-+    const switched = createApiKeyStore(() => localStorage, 'lightrag:other:settings-storage')
-+    expect(switched.store.getState().apiKey).toBe('synthetic-shared-key')
-+  })
-+
-+  test('saving a blank value clears the shared key and retains a durable clear marker', async () => {
-+    useApiKeyStore.getState().setApiKey('synthetic-shared-key')
-+    const user = userEvent.setup()
-+    renderWithProviders(<ApiKeyAlert open onOpenChange={() => {}} />)
-+    const input = screen.getByPlaceholderText('Enter your API key') as HTMLInputElement
-+    await waitFor(() => expect(input.value).toBe('synthetic-shared-key'))
-+    await user.clear(input)
-+    await user.click(screen.getByRole('button', { name: 'Save' }))
-+    expect(useApiKeyStore.getState().apiKey).toBeNull()
-+    expect(JSON.parse(localStorage.getItem(API_KEY_STORAGE_KEY)!)).toEqual({ version: 1, apiKey: null })
-+  })
-+
-+  test('a storage failure remains visible and does not claim a save', async () => {
-+    const closed = mock(() => {})
-+    const save = spyOn(useApiKeyStore.getState(), 'setApiKey').mockReturnValue(false)
-+    try {
-+      const user = userEvent.setup()
-+      renderWithProviders(<ApiKeyAlert open onOpenChange={closed} />)
-+      await user.type(screen.getByPlaceholderText('Enter your API key'), 'synthetic-key')
-+      await user.click(screen.getByRole('button', { name: 'Save' }))
-+      expect(screen.getByRole('alert').textContent).toContain('could not be saved')
-+      expect(closed).not.toHaveBeenCalled()
-+    } finally { save.mockRestore() }
-+  })
-+})
-diff --git a/lightrag_webui/src/components/ApiKeyAlert.tsx b/lightrag_webui/src/components/ApiKeyAlert.tsx
-index 49e41b5..676251c 100644
---- a/lightrag_webui/src/components/ApiKeyAlert.tsx
-+++ b/lightrag_webui/src/components/ApiKeyAlert.tsx
-@@ -11,7 +11,7 @@ import {
- } from '@/components/ui/AlertDialog'
+diff --git a/lightrag_webui/src/components/WebUIAuthBoundary.tsx b/lightrag_webui/src/components/WebUIAuthBoundary.tsx
+index 975481be226438b5e2590ab4b777918291ce8f12..bbc39b4efba45aa5681df5443d6af7d740bed058 100644
+--- a/lightrag_webui/src/components/WebUIAuthBoundary.tsx
++++ b/lightrag_webui/src/components/WebUIAuthBoundary.tsx
+@@ -3,12 +3,16 @@ import { useTranslation } from 'react-i18next'
+ import { getAuthStatus } from '@/api/lightrag'
+ import { useAuthStore } from '@/stores/state'
+ import { useWebUIAuthStore } from '@/stores/webuiAuth'
++import WorkspaceOpening from '@/components/WorkspaceOpening'
++import { getRuntimeWorkspaceConfig } from '@/lib/runtimeConfig'
++import { isWorkspaceBootstrapError, type WorkspaceBootstrapError } from '@/api/errors'
  import Button from '@/components/ui/Button'
- import Input from '@/components/ui/Input'
--import { useSettingsStore } from '@/stores/settings'
-+import { useApiKeyStore } from '@/stores/apiKey'
- import { useBackendState } from '@/stores/state'
- import { InvalidApiKeyError, RequireApiKeError } from '@/api/lightrag'
-
-@@ -30,8 +30,9 @@ interface ApiKeyAlertProps {
-
- const ApiKeyAlert = ({ open: opened, onOpenChange: setOpened }: ApiKeyAlertProps) => {
+ 
+ /** Discover capabilities before either entry mounts protected screens or probes. */
+ export default function WebUIAuthBoundary({ children }: { children: ReactNode }) {
    const { t } = useTranslation()
--  const apiKey = useSettingsStore.use.apiKey()
-+  const apiKey = useApiKeyStore((state) => state.apiKey)
-   const [tempApiKey, setTempApiKey] = useState<string>(apiKey || '')
-+  const [saveFailed, setSaveFailed] = useState(false)
-   const message = useBackendState.use.message()
-
-   // Sync draft input with latest store value whenever the dialog opens or apiKey changes
-@@ -49,7 +50,11 @@ const ApiKeyAlert = ({ open: opened, onOpenChange: setOpened }: ApiKeyAlertProps
-   }, [message, setOpened])
-
-   const setApiKey = useCallback(() => {
--    useSettingsStore.setState({ apiKey: tempApiKey || null })
-+    if (!useApiKeyStore.getState().setApiKey(tempApiKey || null)) {
-+      setSaveFailed(true)
-+      return
-+    }
-+    setSaveFailed(false)
-     setOpened(false, 'save')
-   }, [tempApiKey, setOpened])
-
-@@ -91,6 +96,7 @@ const ApiKeyAlert = ({ open: opened, onOpenChange: setOpened }: ApiKeyAlertProps
-               {t('apiKeyAlert.save')}
-             </Button>
-           </form>
-+          {saveFailed && <div role="alert" className="text-sm text-red-500">{t('apiKeyAlert.storageError')}</div>}
-           {message && (
-             <div className="text-sm text-red-500">
-               {message}
+   const [checking, setChecking] = useState(true)
++  const [openingError, setOpeningError] = useState<WorkspaceBootstrapError | null>(null)
+   const mode = useWebUIAuthStore((state) => state.mode)
+   const isGuest = useAuthStore((state) => state.isGuestMode)
+   const check = useCallback(async () => {
+@@ -19,22 +23,25 @@ export default function WebUIAuthBoundary({ children }: { children: ReactNode })
+         // A guest token never becomes an account identity after a restart.
+         useAuthStore.getState().logout()
+       }
+-    } catch {
++    } catch (error) {
++      if (isWorkspaceBootstrapError(error)) setOpeningError(error)
+       useWebUIAuthStore.setState({ mode: 'unknown' })
+     } finally {
+       setChecking(false)
+     }
+   }, [])
+ 
+-  useEffect(() => { void check() }, [check])
++  useEffect(() => { void Promise.resolve().then(check) }, [check])
+ 
+   useEffect(() => {
+     if (mode === 'account' && isGuest) useAuthStore.getState().logout()
+   }, [mode, isGuest])
+ 
+   if (checking || (mode === 'account' && isGuest)) {
++    if (getRuntimeWorkspaceConfig()) return <WorkspaceOpening />
+     return <main role="status" className="p-8">{t('webuiAuth.checking')}</main>
+   }
++  if (mode === 'unknown' && openingError) return <WorkspaceOpening error={openingError} />
+   if (mode === 'api-key-only' || mode === 'unknown') {
+     return (
+       <main className="flex min-h-dvh items-center justify-center p-6">
 diff --git a/lightrag_webui/src/components/WorkspaceCatalog.test.tsx b/lightrag_webui/src/components/WorkspaceCatalog.test.tsx
 new file mode 100644
-index 0000000..9b1939f
+index 0000000000000000000000000000000000000000..9b1939f31d62f7e96a916d9c7b42f3cde9ec9753
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceCatalog.test.tsx
 @@ -0,0 +1,206 @@
@@ -957,7 +718,7 @@ index 0000000..9b1939f
 +})
 diff --git a/lightrag_webui/src/components/WorkspaceCatalog.tsx b/lightrag_webui/src/components/WorkspaceCatalog.tsx
 new file mode 100644
-index 0000000..b1e82fd
+index 0000000000000000000000000000000000000000..b1e82fd7bc23ac116970ce62adc8c0adf808be1c
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceCatalog.tsx
 @@ -0,0 +1,227 @@
@@ -1190,7 +951,7 @@ index 0000000..b1e82fd
 +}
 diff --git a/lightrag_webui/src/components/WorkspaceIssue.tsx b/lightrag_webui/src/components/WorkspaceIssue.tsx
 new file mode 100644
-index 0000000..ba93aa3
+index 0000000000000000000000000000000000000000..ba93aa316d0e04729f07299338dc7b87d9a230ad
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceIssue.tsx
 @@ -0,0 +1,18 @@
@@ -1214,7 +975,7 @@ index 0000000..ba93aa3
 +}
 diff --git a/lightrag_webui/src/components/WorkspaceOpening.test.tsx b/lightrag_webui/src/components/WorkspaceOpening.test.tsx
 new file mode 100644
-index 0000000..fe05134
+index 0000000000000000000000000000000000000000..fe051343d8bcd8db63fca494bcfa7d8b66fe0821
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceOpening.test.tsx
 @@ -0,0 +1,83 @@
@@ -1303,7 +1064,7 @@ index 0000000..fe05134
 +})
 diff --git a/lightrag_webui/src/components/WorkspaceOpening.tsx b/lightrag_webui/src/components/WorkspaceOpening.tsx
 new file mode 100644
-index 0000000..84a8e95
+index 0000000000000000000000000000000000000000..84a8e9565ab242b865fb4069b07a4ef44bc10893
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceOpening.tsx
 @@ -0,0 +1,72 @@
@@ -1381,7 +1142,7 @@ index 0000000..84a8e95
 +}
 diff --git a/lightrag_webui/src/components/WorkspaceReadOnlyNotice.tsx b/lightrag_webui/src/components/WorkspaceReadOnlyNotice.tsx
 new file mode 100644
-index 0000000..1637d90
+index 0000000000000000000000000000000000000000..1637d9080ef32a32c0c139f6582d310766f264fd
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceReadOnlyNotice.tsx
 @@ -0,0 +1,20 @@
@@ -1407,7 +1168,7 @@ index 0000000..1637d90
 +}
 diff --git a/lightrag_webui/src/components/WorkspaceSelector.test.tsx b/lightrag_webui/src/components/WorkspaceSelector.test.tsx
 new file mode 100644
-index 0000000..8b0411d
+index 0000000000000000000000000000000000000000..8b0411d2497cd31c6e8299451dac8b4e51ed2900
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceSelector.test.tsx
 @@ -0,0 +1,257 @@
@@ -1670,7 +1431,7 @@ index 0000000..8b0411d
 +})
 diff --git a/lightrag_webui/src/components/WorkspaceSelector.tsx b/lightrag_webui/src/components/WorkspaceSelector.tsx
 new file mode 100644
-index 0000000..2c2dc82
+index 0000000000000000000000000000000000000000..2c2dc8282b54705e385e09095c117a29e0826ac1
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceSelector.tsx
 @@ -0,0 +1,177 @@
@@ -1853,7 +1614,7 @@ index 0000000..2c2dc82
 +}
 diff --git a/lightrag_webui/src/components/WorkspaceState.tsx b/lightrag_webui/src/components/WorkspaceState.tsx
 new file mode 100644
-index 0000000..71c477d
+index 0000000000000000000000000000000000000000..71c477d3eda8ac88937d0123516f90148d62f4e1
 --- /dev/null
 +++ b/lightrag_webui/src/components/WorkspaceState.tsx
 @@ -0,0 +1,16 @@
@@ -1875,7 +1636,7 @@ index 0000000..71c477d
 +}
 diff --git a/lightrag_webui/src/components/status/StatusCard.test.tsx b/lightrag_webui/src/components/status/StatusCard.test.tsx
 new file mode 100644
-index 0000000..08c0ef2
+index 0000000000000000000000000000000000000000..08c0ef2a11cb0be1396d54ac95efb30f046a7063
 --- /dev/null
 +++ b/lightrag_webui/src/components/status/StatusCard.test.tsx
 @@ -0,0 +1,43 @@
@@ -1923,7 +1684,7 @@ index 0000000..08c0ef2
 +  })
 +})
 diff --git a/lightrag_webui/src/components/status/StatusCard.tsx b/lightrag_webui/src/components/status/StatusCard.tsx
-index 4e19b57..f6338f0 100644
+index 4e19b5705a362e7f71f8e0c3862cd8be061edced..f6338f0247bf1ef1a73205617376b6fd9852e866 100644
 --- a/lightrag_webui/src/components/status/StatusCard.tsx
 +++ b/lightrag_webui/src/components/status/StatusCard.tsx
 @@ -4,6 +4,7 @@ import type {
@@ -1963,7 +1724,7 @@ index 4e19b57..f6338f0 100644
      </div>
    )
 diff --git a/lightrag_webui/src/features/LoginPage.tsx b/lightrag_webui/src/features/LoginPage.tsx
-index c501083..1f7396f 100644
+index 2191a19130a7121ce105f8afb0cbfeb3d4e55ca1..77d0a198c4da4f737b101fe51d89870a77920020 100644
 --- a/lightrag_webui/src/features/LoginPage.tsx
 +++ b/lightrag_webui/src/features/LoginPage.tsx
 @@ -4,6 +4,8 @@ import { useAuthStore } from '@/stores/state'
@@ -1975,7 +1736,7 @@ index c501083..1f7396f 100644
  import { toast } from 'sonner'
  import { useTranslation } from 'react-i18next'
  import { Card, CardContent, CardHeader } from '@/components/ui/Card'
-@@ -50,6 +52,7 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
+@@ -51,6 +53,7 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
    const [username, setUsername] = useState('')
    const [password, setPassword] = useState('')
    const [checkingAuth, setCheckingAuth] = useState(true)
@@ -1983,15 +1744,15 @@ index c501083..1f7396f 100644
    const [authStatusTitle, setAuthStatusTitle] = useState<string | null>(null)
    // The tick is stored WITH the document it was given for; a language switch
    // replaces that document, and consent must not survive the swap.
-@@ -154,6 +157,7 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
-
+@@ -155,6 +158,7 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
+ 
        } catch (error) {
          console.error('Failed to check auth configuration:', error)
 +        if (isWorkspaceBootstrapError(error)) setWorkspaceError(error)
          // Also set checkingAuth to false in case of error
          setCheckingAuth(false);
        }
-@@ -174,8 +178,8 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
+@@ -175,8 +179,8 @@ const LoginPage = ({ autoActivateGuest = true }: LoginPageProps) => {
    // until then, so a form rendered earlier would be submittable ungated on a
    // deployment that requires the agreement. Both requests are in flight
    // together, so on a reachable server this is the same single wait as before.
@@ -2000,10 +1761,10 @@ index c501083..1f7396f 100644
 +  if (workspaceError || checkingAuth || content.loading) {
 +    return <WorkspaceOpening error={workspaceError} />
    }
-
+ 
    const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
 diff --git a/lightrag_webui/src/features/SiteHeader.tsx b/lightrag_webui/src/features/SiteHeader.tsx
-index dfb200a..8bff578 100644
+index dfb200a09bc2eab77863aa4428f171621b16c781..8bff57869790a1053267cd4bd21ac60e8c38a704 100644
 --- a/lightrag_webui/src/features/SiteHeader.tsx
 +++ b/lightrag_webui/src/features/SiteHeader.tsx
 @@ -12,6 +12,8 @@ import { ZapIcon, LogOutIcon, BookOpenIcon } from 'lucide-react'
@@ -2012,12 +1773,12 @@ index dfb200a..8bff578 100644
  import TouchDescriptionPopover from '@/components/ui/TouchDescriptionPopover'
 +import WorkspaceSelector from '@/components/WorkspaceSelector'
 +import WorkspaceReadOnlyNotice from '@/components/WorkspaceReadOnlyNotice'
-
+ 
  interface NavigationTabProps {
    value: string
 @@ -80,87 +82,93 @@ export default function SiteHeader() {
    }
-
+ 
    return (
 -    <header className="border-border/40 bg-background/95 supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 flex h-10 w-full border-b px-4 backdrop-blur">
 -      <div className="min-w-[200px] w-auto flex items-center">
@@ -2184,7 +1945,7 @@ index dfb200a..8bff578 100644
    )
  }
 diff --git a/lightrag_webui/src/features/loginLogo.test.tsx b/lightrag_webui/src/features/loginLogo.test.tsx
-index 40bcf5f..3cc0e29 100644
+index e820372e32ed109e919be9255c458edc24172d53..1162abbd18568dde93d6e12329e2c3f747cd2d53 100644
 --- a/lightrag_webui/src/features/loginLogo.test.tsx
 +++ b/lightrag_webui/src/features/loginLogo.test.tsx
 @@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
@@ -2192,16 +1953,16 @@ index 40bcf5f..3cc0e29 100644
  import { useAuthStore } from '@/stores/state'
  import { resetCustomization, seedCustomization } from '@/test/customization'
 +import { WorkspaceBootstrapError } from '@/api/errors'
-
+ 
  const BUNDLE_LOGO = 'https://cdn.example.test/acme-logo.png'
-
+ 
 @@ -20,6 +21,8 @@ const BUNDLE_LOGO = 'https://cdn.example.test/acme-logo.png'
   */
  let realApiModule: Record<string, unknown>
  let LoginPage: typeof import('./LoginPage').default
 +let authFailure: WorkspaceBootstrapError | null = null
 +const originalRuntimeConfig = window.__LIGHTRAG_CONFIG__
-
+ 
  /**
   * What `/auth-status` reports for the next render. Read INSIDE the mock so a
 @@ -35,7 +38,10 @@ beforeAll(async () => {
@@ -2217,7 +1978,7 @@ index 40bcf5f..3cc0e29 100644
    LoginPage = (await import('./LoginPage')).default
  })
 @@ -46,6 +52,7 @@ afterAll(() => {
-
+ 
  beforeEach(() => {
    authStatus = { auth_configured: true }
 +  authFailure = null
@@ -2231,11 +1992,11 @@ index 40bcf5f..3cc0e29 100644
 +  window.__LIGHTRAG_CONFIG__ = originalRuntimeConfig
    resetCustomization()
  })
-
+ 
 @@ -89,6 +97,24 @@ const renderLogin = async () => {
    return view
  }
-
+ 
 +describe('gateway login bootstrap failure', () => {
 +  for (const [reason, status] of [['unavailable', 409], ['unavailable', 503], ['timeout', undefined], ['network', undefined]] as const) {
 +    test(`${reason} ${status ?? ''} keeps the workspace error and selector instead of a login form`, async () => {
@@ -2258,10 +2019,10 @@ index 40bcf5f..3cc0e29 100644
    test('shows the bundle logo with the bundle alt text', async () => {
      seedCustomization({ logo_url: BUNDLE_LOGO, logo_alt: 'Acme Corp' })
 diff --git a/lightrag_webui/src/features/workspace/WorkspaceApp.tsx b/lightrag_webui/src/features/workspace/WorkspaceApp.tsx
-index 7611949..fa4b29d 100644
+index b3377705619c632dc0f0fc90eab346d778b21b5e..02648983a46b7684e2bf7c8bfbf8913f0480fa2c 100644
 --- a/lightrag_webui/src/features/workspace/WorkspaceApp.tsx
 +++ b/lightrag_webui/src/features/workspace/WorkspaceApp.tsx
-@@ -24,6 +24,10 @@ import {
+@@ -17,6 +17,10 @@ import { activateSessionFromAuthStatus } from './authBootstrap'
  import { entryHomeHref } from '@/lib/pathPrefix'
  import { navigationService } from '@/services/navigation'
  import WorkspaceQueryView from './WorkspaceQueryView'
@@ -2269,18 +2030,18 @@ index 7611949..fa4b29d 100644
 +import WorkspaceReadOnlyNotice from '@/components/WorkspaceReadOnlyNotice'
 +import { WorkspaceOpeningStatus } from '@/components/WorkspaceOpening'
 +import { isWorkspaceBootstrapError, type WorkspaceBootstrapError } from '@/api/errors'
-
+ 
  /**
   * The workspace entry's app shell: a slim header (brand, deployment title,
-@@ -38,6 +42,7 @@ export default function WorkspaceApp() {
+@@ -31,6 +35,7 @@ export default function WorkspaceApp() {
    const { t } = useTranslation()
    const { isGuestMode, username, webuiTitle, webuiDescription } = useAuthStore()
    const [initializing, setInitializing] = useState(true)
 +  const [workspaceError, setWorkspaceError] = useState<WorkspaceBootstrapError | null>(null)
-   // Dialog visibility is DERIVED, not synced: the probe signals through a
-   // monotonic counter and this records the count the user last dismissed, so
-   // two consecutive failures with the IDENTICAL message still reopen it (and
-@@ -80,6 +85,7 @@ export default function WorkspaceApp() {
+   // Bumped by the cross-tab identity watch: remounting the query view drops
+   // the live session state that belonged to the previous identity.
+   const identityEpoch = useIdentityEpochStore((s) => s.epoch)
+@@ -62,6 +67,7 @@ export default function WorkspaceApp() {
          markVersionCheckedFromLogin()
        } catch (error) {
          console.error('Failed to get version info:', error)
@@ -2288,19 +2049,7 @@ index 7611949..fa4b29d 100644
        } finally {
          setInitializing(false)
        }
-@@ -91,9 +97,9 @@ export default function WorkspaceApp() {
-   // Startup probe: an API-key-only deployment rejects queries until a key is
-   // stored, and this entry has no other place to enter one.
-   useEffect(() => {
--    if (initializing) return
-+    if (initializing || workspaceError) return
-     runCredentialProbe()
--  }, [initializing])
-+  }, [initializing, workspaceError])
-
-   // Requests come from the startup probe AND from a query rejected on
-   // credential grounds (the server key can be rotated long after startup).
-@@ -125,7 +131,7 @@ export default function WorkspaceApp() {
+@@ -84,7 +90,7 @@ export default function WorkspaceApp() {
          paddingBottom: 'env(safe-area-inset-bottom)'
        }}
      >
@@ -2309,7 +2058,7 @@ index 7611949..fa4b29d 100644
          <div className="flex min-w-0 flex-1 items-center gap-2">
            {/* Document-relative brand link: resolves to THIS entry's own root
                under any proxy prefix — never to /webui, and never to the admin
-@@ -146,6 +152,7 @@ export default function WorkspaceApp() {
+@@ -105,6 +111,7 @@ export default function WorkspaceApp() {
              </Tooltip>
            </TooltipProvider>
            <TouchDescriptionPopover description={webuiDescription} />
@@ -2317,12 +2066,12 @@ index 7611949..fa4b29d 100644
            {isGuestMode && (
              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-200">
                {t('login.guestMode', 'Guest Mode')}
-@@ -174,15 +181,12 @@ export default function WorkspaceApp() {
+@@ -133,15 +140,12 @@ export default function WorkspaceApp() {
            )}
          </nav>
        </header>
 +      <WorkspaceReadOnlyNotice />
-
+ 
        <div className="relative min-h-0 grow">
 -        {initializing ? (
 +        {initializing || workspaceError ? (
@@ -2337,7 +2086,7 @@ index 7611949..fa4b29d 100644
          ) : (
            <ErrorBoundary>
 diff --git a/lightrag_webui/src/features/workspace/WorkspaceWelcome.test.tsx b/lightrag_webui/src/features/workspace/WorkspaceWelcome.test.tsx
-index 09a313a..cba5b88 100644
+index 408897f65232ad0a832161dece24926550bfd891..12a070fc21e7f9ef49e02052ee892cc4554e7c42 100644
 --- a/lightrag_webui/src/features/workspace/WorkspaceWelcome.test.tsx
 +++ b/lightrag_webui/src/features/workspace/WorkspaceWelcome.test.tsx
 @@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
@@ -2345,16 +2094,16 @@ index 09a313a..cba5b88 100644
  import { useAuthStore } from '@/stores/state'
  import { resetCustomization, seedCustomization } from '@/test/customization'
 +import { WorkspaceBootstrapError } from '@/api/errors'
-
+ 
  const DESCRIPTION = 'Internal deployment — do not share externally'
-
+ 
 @@ -17,12 +18,17 @@ const DESCRIPTION = 'Internal deployment — do not share externally'
   */
  let realApiModule: Record<string, unknown>
  let WorkspaceWelcome: typeof import('./WorkspaceWelcome').default
 +let authFailure: WorkspaceBootstrapError | null = null
 +const originalRuntimeConfig = window.__LIGHTRAG_CONFIG__
-
+ 
  beforeAll(async () => {
    realApiModule = { ...(await import('@/api/lightrag')) }
    mock.module('@/api/lightrag', () => ({
@@ -2369,7 +2118,7 @@ index 09a313a..cba5b88 100644
  })
 @@ -32,6 +38,7 @@ afterAll(() => {
  })
-
+ 
  beforeEach(() => {
 +  authFailure = null
    // The welcome page is for visitors who are NOT signed in; an earlier test
@@ -2382,10 +2131,10 @@ index 09a313a..cba5b88 100644
 +  window.__LIGHTRAG_CONFIG__ = originalRuntimeConfig
    resetCustomization()
  })
-
+ 
 @@ -71,6 +79,20 @@ const renderWelcome = async () => {
  }
-
+ 
  describe('workspace welcome branding', () => {
 +  test('a failed gateway opening offers retry and workspace selection instead of sign in', async () => {
 +    window.__LIGHTRAG_CONFIG__ = {
@@ -2401,25 +2150,25 @@ index 09a313a..cba5b88 100644
 +    expect(screen.queryAllByRole('button', { name: 'Sign in' })).toHaveLength(0)
 +  })
 +
-   test('shows the deployment title', async () => {
-     seedCustomization({ title: 'Acme Knowledge Base' })
-     await renderWelcome()
+   test('never puts the deployment description on the page', async () => {
+     // The description is the header tooltip's text — one line of operator
+     // context sized for a hover. Printing it on the welcome page would put
 diff --git a/lightrag_webui/src/features/workspace/WorkspaceWelcome.tsx b/lightrag_webui/src/features/workspace/WorkspaceWelcome.tsx
-index 96b9494..ae977e0 100644
+index 8625a90988dd43b28f8405c0c56199146b850109..022ffc58b589dab2cfc4a6d38074e0699eed6059 100644
 --- a/lightrag_webui/src/features/workspace/WorkspaceWelcome.tsx
 +++ b/lightrag_webui/src/features/workspace/WorkspaceWelcome.tsx
-@@ -11,6 +11,10 @@ import { useAuthStore } from '@/stores/state'
- import { getAuthStatus } from '@/api/lightrag'
+@@ -12,6 +12,10 @@ import { getAuthStatus } from '@/api/lightrag'
  import { activateLoginIdentityFromToken } from '@/lib/loginIdentity'
  import { markVersionCheckedFromLogin } from '@/lib/versionCheckCache'
+ import { webuiAuthMode } from '@/lib/webuiAuthMode'
 +import WorkspaceSelector from '@/components/WorkspaceSelector'
 +import WorkspaceOpening, { WorkspaceOpeningStatus } from '@/components/WorkspaceOpening'
 +import { getRuntimeWorkspaceConfig } from '@/lib/runtimeConfig'
 +import { isWorkspaceBootstrapError, type WorkspaceBootstrapError } from '@/api/errors'
-
+ 
  /**
   * The workspace entry's public welcome page — the unauthenticated default of
-@@ -31,6 +35,7 @@ export default function WorkspaceWelcome() {
+@@ -32,6 +36,7 @@ export default function WorkspaceWelcome() {
    const { isAuthenticated } = useAuthStore()
    const content = useCustomizedContent()
    const [authConfigured, setAuthConfigured] = useState<boolean | null>(null)
@@ -2427,9 +2176,9 @@ index 96b9494..ae977e0 100644
    const [entering, setEntering] = useState(false)
    // Latch the URL that failed, not a boolean: a transient failure must not
    // keep hiding the logo after a language switch supplies a different URL.
-@@ -48,7 +53,10 @@ export default function WorkspaceWelcome() {
-         // Read auth_configured ONLY; a piggybacked guest token is dropped.
-         setAuthConfigured(status.auth_configured)
+@@ -49,7 +54,10 @@ export default function WorkspaceWelcome() {
+         // Discover capabilities only; a piggybacked guest token is dropped.
+         setAuthConfigured(webuiAuthMode(status) !== 'guest')
        })
 -      .catch(() => setAuthConfigured(true))
 +      .catch((error) => {
@@ -2437,9 +2186,9 @@ index 96b9494..ae977e0 100644
 +        else setAuthConfigured(true)
 +      })
    }, [isAuthenticated])
-
+ 
    const handlePrimaryAction = useCallback(async () => {
-@@ -88,7 +96,8 @@ export default function WorkspaceWelcome() {
+@@ -89,7 +97,8 @@ export default function WorkspaceWelcome() {
        }
      } catch (error) {
        console.error('Failed to enter workspace:', error)
@@ -2449,15 +2198,15 @@ index 96b9494..ae977e0 100644
      } finally {
        setEntering(false)
      }
-@@ -98,6 +107,7 @@ export default function WorkspaceWelcome() {
+@@ -99,6 +108,7 @@ export default function WorkspaceWelcome() {
    if (isAuthenticated) {
      return <Navigate to="/" replace />
    }
 +  if (workspaceError) return <WorkspaceOpening error={workspaceError} />
-
+ 
    return (
      <div
-@@ -116,6 +126,7 @@ export default function WorkspaceWelcome() {
+@@ -117,6 +127,7 @@ export default function WorkspaceWelcome() {
            right: 'calc(env(safe-area-inset-right) + 1rem)'
          }}
        >
@@ -2465,7 +2214,7 @@ index 96b9494..ae977e0 100644
          <AppSettings className="bg-white/30 backdrop-blur-sm dark:bg-gray-800/30 rounded-md" />
        </div>
        {/* The card centers in the space ABOVE the footer, which keeps the
-@@ -127,12 +138,8 @@ export default function WorkspaceWelcome() {
+@@ -128,12 +139,8 @@ export default function WorkspaceWelcome() {
            dir={content.direction}
            className="flex max-h-full w-full max-w-[520px] flex-col items-center gap-6 overflow-y-auto rounded-xl bg-white/70 p-8 text-center shadow-lg backdrop-blur dark:bg-gray-900/70"
          >
@@ -2481,58 +2230,68 @@ index 96b9494..ae977e0 100644
              <>
                {content.logoUrl && failedLogoUrl !== content.logoUrl && (
 diff --git a/lightrag_webui/src/hooks/usePageRestoreGeneration.test.ts b/lightrag_webui/src/hooks/usePageRestoreGeneration.test.ts
-index 5828bc9..7d0646d 100644
+index e5f9aec8ce80b613475837a6598867e195754258..f745624111a1e310baba25ed396d2318df0d972b 100644
 --- a/lightrag_webui/src/hooks/usePageRestoreGeneration.test.ts
 +++ b/lightrag_webui/src/hooks/usePageRestoreGeneration.test.ts
-@@ -49,7 +49,7 @@ describe('BFCache consumers', () => {
-       expect(source).not.toContain('addEventListener(\'beforeunload\'')
-     }
-
--    expect(appSource).toContain('[enableHealthCheck, apiKeyAlertOpen, pageRestoreGeneration]')
-+    expect(appSource).toContain('[enableHealthCheck, apiKeyAlertOpen, pageRestoreGeneration, gatewayWorkspaceId, initializing, workspaceError]')
-     expect(documentManagerSource).toContain(
-       'pipelineActive, pageRestoreGeneration, startPollingInterval'
-     )
+@@ -46,6 +46,6 @@ describe('BFCache consumers', () => {
+ 
+     expect(appSource).toContain('const pageRestoreGeneration = usePageRestoreGeneration()')
+     expect(appSource).not.toContain('addEventListener(\'beforeunload\'')
+-    expect(appSource).toContain('[enableHealthCheck, pageRestoreGeneration]')
++    expect(appSource).toContain('[enableHealthCheck, pageRestoreGeneration, gatewayWorkspaceId, initializing, workspaceError]')
+   })
+ })
 diff --git a/lightrag_webui/src/hooks/useWorkspaceCatalog.test.ts b/lightrag_webui/src/hooks/useWorkspaceCatalog.test.ts
 new file mode 100644
-index 0000000..28acb31
+index 0000000000000000000000000000000000000000..ddfa4d6a3c71ff93634308881ca47fa62113021f
 --- /dev/null
 +++ b/lightrag_webui/src/hooks/useWorkspaceCatalog.test.ts
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,62 @@
 +import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 +import { act, cleanup, renderHook } from '@testing-library/react'
 +import { useWorkspaceCatalog } from './useWorkspaceCatalog'
 +
 +const originalConfig = window.__LIGHTRAG_CONFIG__
-+const nativeTimeout = globalThis.setTimeout
 +let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>
-+let timerSpy: ReturnType<typeof spyOn<typeof globalThis, 'setTimeout'>>
-+let queued: (() => void)[]
++let listenerSpy: ReturnType<typeof spyOn<typeof window, 'addEventListener'>>
++
 +beforeEach(() => {
 +  cleanup()
 +  window.__LIGHTRAG_CONFIG__ = { workspaceId: 'default', workspaces: [{ id: 'default', documents: 0, processed: 0, failed: 0, pending: 0, processing: 0, readOnly: false }] }
-+  queued = []
-+  timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
-+    if (delay === 0 && typeof handler === 'function') { queued.push(() => handler(...args)); return 0 }
-+    return nativeTimeout(handler, delay, ...args)
-+  }) as typeof setTimeout)
++  listenerSpy = spyOn(window, 'addEventListener')
 +  fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ workspaces: [] }), { headers: { 'Content-Type': 'application/json' } }))
 +})
 +afterEach(() => {
-+  cleanup(); timerSpy.mockRestore(); fetchSpy.mockRestore(); window.__LIGHTRAG_CONFIG__ = originalConfig
++  cleanup()
++  listenerSpy.mockRestore()
++  fetchSpy.mockRestore()
++  window.__LIGHTRAG_CONFIG__ = originalConfig
 +})
++
++// The hook queues this same callback for initial discovery and registers it
++// for focus. Capture the exact listener; other components also use timers and
++// fetch, and their queued work can run during an asynchronous act().
++function mountedRefresh() {
++  const view = renderHook(() => useWorkspaceCatalog())
++  const listener = listenerSpy.mock.calls.filter(([type]) => type === 'focus').at(-1)?.[1]
++  expect(typeof listener).toBe('function')
++  return { view, refresh: () => (listener as EventListener).call(window, new Event('focus')) }
++}
++const discoveryCalls = () => fetchSpy.mock.calls.filter(([url]) => url === '/workspaces').length
++
 +describe('catalog refresh ownership', () => {
-+  test('an already queued callback cannot fetch after unmount, even if a new selector mounts', async () => {
-+    const first = renderHook(() => useWorkspaceCatalog())
-+    const firstCallback = queued[0]
-+    expect(firstCallback).toBeDefined()
-+    first.unmount()
-+    const second = renderHook(() => useWorkspaceCatalog())
-+    await act(async () => { firstCallback() })
-+    expect(fetchSpy).not.toHaveBeenCalled()
-+    second.unmount()
++  test('an already queued callback cannot fetch after unmount, even if a new selector mounts', () => {
++    const first = mountedRefresh()
++    first.view.unmount()
++    const second = mountedRefresh()
++    const before = discoveryCalls()
++    act(first.refresh)
++    expect(discoveryCalls()).toBe(before)
++    act(second.refresh)
++    expect(discoveryCalls()).toBe(before + 1)
++    second.view.unmount()
 +  })
-+  test('unmount aborts an in-flight discovery request and removes its focus callback', async () => {
++  test('unmount aborts an in-flight discovery request and removes its focus callback', () => {
 +    let signal: AbortSignal | undefined
 +    fetchSpy.mockImplementation((async (_url: RequestInfo | URL, init?: RequestInit) => {
 +      signal = init?.signal || undefined
@@ -2540,19 +2299,19 @@ index 0000000..28acb31
 +        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
 +      })
 +    }) as typeof fetch)
-+    const view = renderHook(() => useWorkspaceCatalog())
-+    act(() => { queued[0]() })
-+    expect(fetchSpy).toHaveBeenCalledTimes(1)
++    const { view, refresh } = mountedRefresh()
++    act(refresh)
++    expect(discoveryCalls()).toBe(1)
 +    expect(signal?.aborted).toBe(false)
 +    view.unmount()
 +    expect(signal?.aborted).toBe(true)
-+    await act(async () => { window.dispatchEvent(new Event('focus')) })
-+    expect(fetchSpy).toHaveBeenCalledTimes(1)
++    act(() => { window.dispatchEvent(new Event('focus')) })
++    expect(discoveryCalls()).toBe(1)
 +  })
 +})
 diff --git a/lightrag_webui/src/hooks/useWorkspaceCatalog.ts b/lightrag_webui/src/hooks/useWorkspaceCatalog.ts
 new file mode 100644
-index 0000000..7a8be33
+index 0000000000000000000000000000000000000000..7a8be338d7d4e384d4c957384e3789b98772190b
 --- /dev/null
 +++ b/lightrag_webui/src/hooks/useWorkspaceCatalog.ts
 @@ -0,0 +1,59 @@
@@ -2615,14 +2374,58 @@ index 0000000..7a8be33
 +  }, [enabled, refresh, hasStartingWorkspace])
 +  return { workspaces, capabilities, refresh, refreshing, stale }
 +}
+diff --git a/lightrag_webui/src/lib/loginIdentity.ts b/lightrag_webui/src/lib/loginIdentity.ts
+index 971817f96680ef3a15e2c2d096a1f9daf76a523f..cc4918b1715fd9138eb92dcf0b2f077ebe79ef7c 100644
+--- a/lightrag_webui/src/lib/loginIdentity.ts
++++ b/lightrag_webui/src/lib/loginIdentity.ts
+@@ -3,6 +3,7 @@ import { useWebuiRetrievalHistoryStore } from '@/stores/webuiRetrievalHistory'
+ import { useWorkspaceRetrievalHistoryStore } from '@/stores/workspaceRetrievalHistory'
+ import { initAuthState, useAuthStore } from '@/stores/state'
+ import {
++  browserStorageAccount, mountedAccount,
+   WEBUI_RETRIEVAL_HISTORY_KEY,
+   WORKSPACE_RETRIEVAL_HISTORY_KEY
+ } from '@/lib/storageKeys'
+@@ -105,7 +106,7 @@ export function applyLoginIdentity(identity: string): boolean {
+   }
+ 
+   const identityChanged = isIdentityChange(previous, identity)
+-  if (identityChanged) {
++  if (identityChanged && mountedAccount === undefined) {
+     // A different person (or a guest after a named user): neither entry may
+     // show the previous identity's conversations.
+     //
+@@ -198,7 +199,7 @@ export function handleIdentityStorageEvent(event: {
+     useAuthStore.setState(initAuthState())
+     return
+   }
+-  if (event.key !== PREVIOUS_USER_KEY) return
++  if (mountedAccount !== undefined || event.key !== PREVIOUS_USER_KEY) return
+   // A removal (newValue null) is not a transition either: logout deliberately
+   // PRESERVES the histories, and the next activation decides.
+   if (event.newValue == null) return
+@@ -211,5 +212,13 @@ export function handleIdentityStorageEvent(event: {
+ /** Installed by BOTH entry bootstraps alongside their other listeners. */
+ export function watchCrossTabIdentityChanges(): void {
+   if (typeof window === 'undefined') return
++  if (mountedAccount !== undefined) {
++    // Zustand persistence keys are fixed at module load. Reopen this same
++    // scoped entry after a local or cross-tab account change. Renewing a
++    // token for the existing account preserves the live query.
++    useAuthStore.subscribe(() => {
++      if (browserStorageAccount() !== mountedAccount) window.location.reload()
++    })
++  }
+   window.addEventListener('storage', handleIdentityStorageEvent)
+ }
 diff --git a/lightrag_webui/src/lib/runtimeConfig.ts b/lightrag_webui/src/lib/runtimeConfig.ts
-index 2668b1d..b3ed9f6 100644
+index 2668b1d0f880c7431adda5ee81e082d9688ef7bd..92e9202cb48d3772dc5010f8ffa7d4336e2730d1 100644
 --- a/lightrag_webui/src/lib/runtimeConfig.ts
 +++ b/lightrag_webui/src/lib/runtimeConfig.ts
-@@ -17,10 +17,33 @@
+@@ -17,10 +17,34 @@
   * `constants.ts`); this module returns the raw injected value.
   */
-
+ 
 +export interface RuntimeWorkspace {
 +  id: string
 +  documents: number
@@ -2646,6 +2449,7 @@ index 2668b1d..b3ed9f6 100644
    interface Window {
      __LIGHTRAG_CONFIG__?: {
        apiPrefix?: string
++      accountSessions?: boolean
 +      workspaceId?: string
 +      defaultWorkspace?: string
 +      legacyStorageWorkspace?: string
@@ -2653,10 +2457,10 @@ index 2668b1d..b3ed9f6 100644
        /**
         * Still injected by the server and pinned as part of the published
         * `{apiPrefix, webuiPrefix}` shape (docs/MultiSiteDeployment.md), so
-@@ -50,6 +73,24 @@ export function getRuntimeApiPrefix(): string | undefined {
+@@ -50,6 +74,25 @@ export function getRuntimeApiPrefix(): string | undefined {
    return config.apiPrefix
  }
-
+ 
 +/** Gateway metadata is immutable during a page visit; switching reloads the entry. */
 +export function getRuntimeWorkspaceConfig() {
 +  if (typeof window === 'undefined') return undefined
@@ -2664,6 +2468,7 @@ index 2668b1d..b3ed9f6 100644
 +  if (!current?.workspaceId || !current.workspaces?.length) return undefined
 +  return {
 +    workspaceId: current.workspaceId,
++    accountSessions: current.accountSessions === true,
 +    defaultWorkspace: current.defaultWorkspace || 'default',
 +    legacyStorageWorkspace: current.legacyStorageWorkspace || current.defaultWorkspace || 'default',
 +    workspaces: current.workspaces
@@ -2679,7 +2484,7 @@ index 2668b1d..b3ed9f6 100644
   * Deployment title (`WEBUI_TITLE`), or undefined/null when none is set.
   *
 diff --git a/lightrag_webui/src/lib/storageKeys.ts b/lightrag_webui/src/lib/storageKeys.ts
-index ad739f9..a178ec6 100644
+index ad739f902bd06e8761a6a431dab7a20d47653d7a..7e2c7fb95e5185cfac685be27f977927fe54a6b6 100644
 --- a/lightrag_webui/src/lib/storageKeys.ts
 +++ b/lightrag_webui/src/lib/storageKeys.ts
 @@ -1,11 +1,10 @@
@@ -2698,34 +2503,51 @@ index ad739f9..a178ec6 100644
   *
   * Write-ownership contract (runtime, i.e. outside the one-time migration):
   * - query-settings-storage: written ONLY by the /webui entry.
-@@ -15,12 +14,19 @@
+@@ -15,12 +14,36 @@
   * it first may write ALL of these keys.
   */
-
+ 
 -export const STORAGE_NS = ''
 +import { getRuntimeWorkspaceConfig } from './runtimeConfig'
++import { decodeBase64Url } from './base64url'
 +import { createWorkspaceStorageKeys } from './workspaceRouting'
 +
 +const workspace = getRuntimeWorkspaceConfig()
-+const keys = createWorkspaceStorageKeys(workspace?.workspaceId, workspace?.legacyStorageWorkspace)
++// The claim only partitions browser state. The server authenticates every
++// protected request independently. A guest or a signed-out tab uses a
++// separate empty-account namespace while waiting for an account login.
++export function browserStorageAccount(): string | null | undefined {
++  if (!workspace?.accountSessions) return undefined
++  try {
++    const payload = localStorage.getItem('LIGHTRAG-API-TOKEN')?.split('.')[1]
++    if (payload) {
++      const claims = JSON.parse(decodeBase64Url(payload) || 'null')
++      if (claims?.role === 'user' && typeof claims.sub === 'string' && claims.sub) return claims.sub
++    }
++  } catch { /* Missing or malformed credentials belong to the signed-out tab. */ }
++  return null
++}
++export const mountedAccount = browserStorageAccount()
++const keys = createWorkspaceStorageKeys(workspace?.workspaceId, workspace?.legacyStorageWorkspace, mountedAccount)
++export const priorWorkspaceSettings = createWorkspaceStorageKeys(workspace?.workspaceId, workspace?.legacyStorageWorkspace).settings
 +
 +export const STORAGE_NS = keys.namespace
-
+ 
  export const storageKey = (name: string): string => `lightrag:${STORAGE_NS}:${name}`
-
+ 
 -export const QUERY_SETTINGS_STORAGE_KEY = storageKey('query-settings-storage')
 -export const WEBUI_RETRIEVAL_HISTORY_KEY = storageKey('webui-retrieval-history')
 -export const WORKSPACE_RETRIEVAL_HISTORY_KEY = storageKey('workspace-retrieval-history')
 +export const QUERY_SETTINGS_STORAGE_KEY = keys.querySettings
 +export const WEBUI_RETRIEVAL_HISTORY_KEY = keys.webuiHistory
 +export const WORKSPACE_RETRIEVAL_HISTORY_KEY = keys.workspaceHistory
-
+ 
 -export const LEGACY_SETTINGS_STORAGE_KEY = 'settings-storage'
 +export const LEGACY_SETTINGS_STORAGE_KEY = keys.settings
 +export const SEARCH_HISTORY_STORAGE_KEY = keys.searchHistory
 diff --git a/lightrag_webui/src/lib/workspaceCatalog.ts b/lightrag_webui/src/lib/workspaceCatalog.ts
 new file mode 100644
-index 0000000..a73c7b6
+index 0000000000000000000000000000000000000000..a73c7b64dc552bd9fe57161e0bf69a253ec13c55
 --- /dev/null
 +++ b/lightrag_webui/src/lib/workspaceCatalog.ts
 @@ -0,0 +1,35 @@
@@ -2766,10 +2588,10 @@ index 0000000..a73c7b6
 +}
 diff --git a/lightrag_webui/src/lib/workspaceRouting.test.ts b/lightrag_webui/src/lib/workspaceRouting.test.ts
 new file mode 100644
-index 0000000..2ff36af
+index 0000000000000000000000000000000000000000..03943479aa7da18352f1fb10dce817eec807303e
 --- /dev/null
 +++ b/lightrag_webui/src/lib/workspaceRouting.test.ts
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,99 @@
 +import { describe, expect, test } from 'bun:test'
 +import { createWorkspaceStorageKeys, workspaceEntryPath } from './workspaceRouting'
 +
@@ -2806,6 +2628,17 @@ index 0000000..2ff36af
 +    for (const name of Object.keys(primary)) {
 +      expect(personal[name]).not.toBe(primary[name])
 +      expect(personal[name]).toStartWith('lightrag:meeting-notes:')
++    }
++  })
++
++  test('account login keeps legacy guest state and other accounts outside the active history', () => {
++    const guest = createWorkspaceStorageKeys('research')
++    const signedOut = createWorkspaceStorageKeys('research', 'default', null)
++    const alex = createWorkspaceStorageKeys('research', 'default', 'alex')
++    const second = createWorkspaceStorageKeys('research', 'default', 'olga')
++    const otherWorkspace = createWorkspaceStorageKeys('product', 'default', 'alex')
++    for (const field of ['settings', 'webuiHistory', 'workspaceHistory', 'searchHistory', 'querySettings'] as const) {
++      expect(new Set([guest[field], signedOut[field], alex[field], second[field], otherWorkspace[field]]).size).toBe(5)
 +    }
 +  })
 +
@@ -2860,10 +2693,10 @@ index 0000000..2ff36af
 +})
 diff --git a/lightrag_webui/src/lib/workspaceRouting.ts b/lightrag_webui/src/lib/workspaceRouting.ts
 new file mode 100644
-index 0000000..e403303
+index 0000000000000000000000000000000000000000..028049875e435d4c6452baf5511bd3325b68d24c
 --- /dev/null
 +++ b/lightrag_webui/src/lib/workspaceRouting.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,33 @@
 +export type WorkspaceEntry = 'webui' | 'workspace'
 +
 +/** Preserve the current entry, while dropping the previous corpus's route state. */
@@ -2879,10 +2712,14 @@ index 0000000..e403303
 + * migrate or overwrite those keys, including the old settings envelope that
 + * still owns prompt history and graph labels.
 + */
-+export function createWorkspaceStorageKeys(workspaceId?: string, legacyStorageWorkspace = 'default') {
-+  const namespace = workspaceId && workspaceId !== legacyStorageWorkspace
++export function createWorkspaceStorageKeys(workspaceId?: string, legacyStorageWorkspace = 'default', account?: string | null) {
++  const workspace = workspaceId && workspaceId !== legacyStorageWorkspace
 +    ? encodeURIComponent(workspaceId)
 +    : ''
++  // A named browser account owns its own history. Keep older key-only/guest
++  // namespaces untouched, including when a guest session upgrades to JWT.
++  const namespace = account === undefined ? workspace :
++    `${workspace}:account:${account === null ? '' : encodeURIComponent(account)}`
 +  const storageKey = (name: string) => `lightrag:${namespace}:${name}`
 +  return {
 +    namespace,
@@ -2894,18 +2731,10 @@ index 0000000..e403303
 +  }
 +}
 diff --git a/lightrag_webui/src/locales/en.json b/lightrag_webui/src/locales/en.json
-index ff04a3c..45b6e0d 100644
+index 8c23ebe61e506a732d37f907c8d713d417dd19d3..1ccba0a8a658417072207fc506e64bebf5da248e 100644
 --- a/lightrag_webui/src/locales/en.json
 +++ b/lightrag_webui/src/locales/en.json
-@@ -504,6 +504,7 @@
-     }
-   },
-   "apiKeyAlert": {
-+    "storageError": "The key could not be saved in this browser. Allow local storage and try again.",
-     "title": "API Key is required",
-     "description": "Please enter your API key to access the service",
-     "placeholder": "Enter your API key",
-@@ -519,6 +520,27 @@
+@@ -513,6 +513,27 @@
      "lastPage": "Last Page"
    },
    "workspace": {
@@ -2933,7 +2762,7 @@ index ff04a3c..45b6e0d 100644
      "welcome": {
        "defaultMarkdown": "Welcome! Ask questions about the knowledge base and get answers with citations. Sign in to get started.",
        "enterButton": "Enter workspace",
-@@ -527,6 +549,82 @@
+@@ -521,6 +542,82 @@
      },
      "queryEmpty": {
        "defaultMarkdown": "Ask anything about the knowledge base to get started."
@@ -3017,18 +2846,10 @@ index ff04a3c..45b6e0d 100644
    },
    "migration": {
 diff --git a/lightrag_webui/src/locales/ru.json b/lightrag_webui/src/locales/ru.json
-index 09aa260..4bc181d 100644
+index e766d2e6786d09fa1e102e38771c77b72ed2701d..4c628d9244b667ebfa98592ae422d4a5377fdbe7 100644
 --- a/lightrag_webui/src/locales/ru.json
 +++ b/lightrag_webui/src/locales/ru.json
-@@ -504,6 +504,7 @@
-     }
-   },
-   "apiKeyAlert": {
-+    "storageError": "Не удалось сохранить ключ в браузере. Разреши локальное хранилище и попробуй ещё раз.",
-     "title": "Требуется API ключ",
-     "description": "Пожалуйста, введите ваш API ключ для доступа к сервису",
-     "placeholder": "Введите ваш API ключ",
-@@ -519,6 +520,27 @@
+@@ -513,6 +513,27 @@
      "lastPage": "Последняя страница"
    },
    "workspace": {
@@ -3056,7 +2877,7 @@ index 09aa260..4bc181d 100644
      "welcome": {
        "defaultMarkdown": "Добро пожаловать! Задавайте вопросы по базе знаний и получайте ответы с цитатами. Войдите, чтобы начать.",
        "enterButton": "Войти в рабочее пространство",
-@@ -527,6 +549,82 @@
+@@ -521,6 +542,82 @@
      },
      "queryEmpty": {
        "defaultMarkdown": "Задайте любой вопрос по базе знаний, чтобы начать."
@@ -3140,360 +2961,103 @@ index 09aa260..4bc181d 100644
    },
    "migration": {
 diff --git a/lightrag_webui/src/migrations/importGraph.test.ts b/lightrag_webui/src/migrations/importGraph.test.ts
-index 019b0b4..79bbf2b 100644
+index 771eef5ed9d5a1cb4bbf97e36a5ceb3dde69c92e..fcb4843c76b9b7282fa9cab9907623cb39f1f215 100644
 --- a/lightrag_webui/src/migrations/importGraph.test.ts
 +++ b/lightrag_webui/src/migrations/importGraph.test.ts
-@@ -136,8 +136,8 @@ describe('navigation core stays graph-free', () => {
+@@ -145,11 +145,16 @@ describe('navigation core stays graph-free', () => {
    })
  })
-
+ 
 -describe('no path-rewriting hard navigation in the SPA', () => {
 -  test('frontend source contains no location.href= / location.replace( / location.assign(', () => {
-+describe('hard navigation is limited to deliberate workspace switching', () => {
-+  test('auth and SPA navigation cannot rewrite the entry path', () => {
-     const output = execSync(
-       String.raw`grep -rnE "location\.href\s*=|location\.replace\(|location\.assign\(" --include='*.ts' --include='*.tsx' . || true`,
-       { cwd: SRC, encoding: 'utf8' }
-@@ -145,9 +145,12 @@ describe('no path-rewriting hard navigation in the SPA', () => {
-     const offenders = output
-       .split('\n')
-       .filter(Boolean)
--      // window.location.reload() is allowed (same-URL reload, keeps entry);
--      // test files may reference these strings.
-+      // Auth and ordinary SPA navigation must retain this entry. Workspace
-+      // switching is the sole exception: the selector deliberately reloads
-+      // the same entry under another corpus prefix, clearing live state.
-+      // Allow only that exact call, not arbitrary navigation in that file.
-       .filter((line) => !line.includes('.test.'))
-+      .filter((line) => !/^\.\/components\/WorkspaceSelector\.tsx:\d+:\s*window\.location\.assign\(workspaceEntryPath\(workspaceId, window\.location\.pathname\)\)$/.test(line))
+-    // Use the shared platform-independent walker rather than a POSIX shell.
++describe('workspace switching and ordinary SPA navigation', () => {
++  test('only choosing a workspace can replace the entry path', () => {
+     const offenders = sourceFiles(SRC, file => /\.tsx?$/.test(file) && !file.includes('.test.'))
+-      .filter(file => /location\.href\s*=|location\.replace\(|location\.assign\(/.test(readFileSync(file, 'utf8')))
++      .filter(file => {
++        let source = readFileSync(file, 'utf8')
++        if (file.endsWith('/components/WorkspaceSelector.tsx')) {
++          source = source.replace('window.location.assign(workspaceEntryPath(workspaceId, window.location.pathname))', '')
++        }
++        return /location\.href\s*=|location\.replace\(|location\.assign\(/.test(source)
++      })
      expect(offenders).toEqual([])
    })
  })
-diff --git a/lightrag_webui/src/stores/apiKey.test.ts b/lightrag_webui/src/stores/apiKey.test.ts
-new file mode 100644
-index 0000000..c626c40
---- /dev/null
-+++ b/lightrag_webui/src/stores/apiKey.test.ts
-@@ -0,0 +1,141 @@
-+import { describe, expect, test } from 'bun:test'
-+import { API_KEY_STORAGE_KEY, createApiKeyStore } from './apiKey'
+diff --git a/lightrag_webui/src/migrations/removeLegacyApiKey.test.ts b/lightrag_webui/src/migrations/removeLegacyApiKey.test.ts
+index 54cbcb5217c7686bcc10d67d52a3d21ca3740edd..dc41242c703f2de5fa43861e93db35aca8b12ed8 100644
+--- a/lightrag_webui/src/migrations/removeLegacyApiKey.test.ts
++++ b/lightrag_webui/src/migrations/removeLegacyApiKey.test.ts
+@@ -33,6 +33,16 @@ const seed = (v = version) => {
+ afterEach(() => resetSettingsMigrationErrorForTests())
+ 
+ describe('legacy API-key removal', () => {
++  test('retires the old gateway API key while preserving workspace chat history', () => {
++    const storage = seed()
++    const savedHistory = '{"version":1,"state":{"messages":["saved conversation"]}}'
++    storage.setItem('lightrag:api-key', 'retired-browser-key')
++    storage.setItem('lightrag:research:webui-retrieval-history', savedHistory)
++    runSettingsStorageMigration(storage)
++    expect(storage.getItem('lightrag:api-key')).toBeNull()
++    expect(storage.getItem('lightrag:research:webui-retrieval-history')).toBe(savedHistory)
++  })
 +
-+function fixture() {
-+  const values = new Map<string, string>()
-+  const storage: Storage = {
-+    get length() { return values.size },
-+    key: (index) => [...values.keys()][index] ?? null,
-+    getItem: (key) => values.get(key) ?? null,
-+    setItem: (key, value) => { values.set(key, value) },
-+    removeItem: (key) => { values.delete(key) },
-+    clear: () => { values.clear() }
+   test('same-version cleanup removes only apiKey and is idempotent', () => {
+     const storage = seed()
+     const before = JSON.parse(storage.getItem(LEGACY_SETTINGS_STORAGE_KEY)!)
+diff --git a/lightrag_webui/src/migrations/removeLegacyApiKey.ts b/lightrag_webui/src/migrations/removeLegacyApiKey.ts
+index efd4d892a3eeeffa2fa6f617defdc54aea337b1c..b49a8c6270ff2d5916abb2135c0b27052864b06d 100644
+--- a/lightrag_webui/src/migrations/removeLegacyApiKey.ts
++++ b/lightrag_webui/src/migrations/removeLegacyApiKey.ts
+@@ -1,4 +1,4 @@
+-import { LEGACY_SETTINGS_STORAGE_KEY } from '@/lib/storageKeys'
++import { LEGACY_SETTINGS_STORAGE_KEY, priorWorkspaceSettings } from '@/lib/storageKeys'
+ 
+ export function withoutLegacyApiKey<T>(state: T): T {
+   if (!state || typeof state !== 'object' || Array.isArray(state) || !('apiKey' in state)) return state
+@@ -9,7 +9,15 @@ export function withoutLegacyApiKey<T>(state: T): T {
+ 
+ /** Shrink only known envelopes, atomically; failed writes leave the original intact. */
+ export function removeLegacyApiKey(storage: Storage, maxVersion: number): void {
+-  const raw = storage.getItem(LEGACY_SETTINGS_STORAGE_KEY)
++  // The earlier gateway also kept one copy per browser origin.
++  storage.removeItem('lightrag:api-key')
++  for (const key of new Set([LEGACY_SETTINGS_STORAGE_KEY, priorWorkspaceSettings])) {
++    removeKeyFromEnvelope(storage, maxVersion, key)
 +  }
-+  const events = new EventTarget() as unknown as Window
-+  const notify = (key: string | null, newValue: string | null = null) => {
-+    const event = new Event('storage')
-+    Object.assign(event, { key, newValue, storageArea: storage })
-+    events.dispatchEvent(event)
-+  }
-+  return { storage, events, notify }
 +}
 +
-+describe('origin API key across workspace entries', () => {
-+  test('actual settings-first startup migrates before writes and hydration cannot replace the shared key', () => {
-+    const preload = new URL('../test/happydom.ts', import.meta.url).pathname
-+    const settingsPath = new URL('./settings.ts', import.meta.url).pathname
-+    const apiKeyPath = new URL('./apiKey.ts', import.meta.url).pathname
-+    const script = `
-+      await import(${JSON.stringify(preload)});
-+      window.__LIGHTRAG_CONFIG__ = {workspaceId:'research',defaultWorkspace:'default',workspaces:[{id:'research'}]};
-+      const name = 'lightrag:research:settings-storage';
-+      localStorage.setItem(name,JSON.stringify({version:22,state:{apiKey:'legacy-key',theme:'dark',userPromptHistory:['preserved']}}));
-+      localStorage.setItem('lightrag:research:workspace-retrieval-history','original-history');
-+      const {useSettingsStore} = await import(${JSON.stringify(settingsPath)});
-+      useSettingsStore.getState().setTheme('light');
-+      const {useApiKeyStore} = await import(${JSON.stringify(apiKeyPath)});
-+      const migrated = useApiKeyStore.getState().apiKey === 'legacy-key';
-+      const written = JSON.parse(localStorage.getItem(name));
-+      written.state.apiKey = 'stale-workspace-key';
-+      localStorage.setItem(name,JSON.stringify(written));
-+      await useSettingsStore.persist.rehydrate();
-+      console.log(JSON.stringify({migrated,hydrationSafe:useApiKeyStore.getState().apiKey==='legacy-key',
-+        history:localStorage.getItem('lightrag:research:workspace-retrieval-history'),
-+        prompts:useSettingsStore.getState().userPromptHistory}));
-+    `
-+    const result = Bun.spawnSync([process.execPath, '--eval', script])
-+    expect(result.exitCode).toBe(0)
-+    expect(JSON.parse(result.stdout.toString())).toEqual({ migrated: true, hydrationSafe: true,
-+      history: 'original-history', prompts: ['preserved'] })
-+  })
-+
-+  test('migrates the current legacy key once without touching any history or settings', () => {
-+    const { storage, events } = fixture()
-+    const legacy = JSON.stringify({ version: 22, state: { apiKey: 'old-secret', theme: 'dark', userPromptHistory: ['keep'] } })
-+    storage.setItem('lightrag:research:settings-storage', legacy)
-+    storage.setItem('lightrag:research:workspace-retrieval-history', 'keep-history-exactly')
-+    const first = createApiKeyStore(() => storage, 'lightrag:research:settings-storage', events)
-+    expect(first.store.getState().apiKey).toBe('old-secret')
-+    expect(storage.getItem('lightrag:research:settings-storage')).toBe(legacy)
-+    expect(storage.getItem('lightrag:research:workspace-retrieval-history')).toBe('keep-history-exactly')
-+    first.dispose()
-+  })
-+
-+  test('a saved key is available after navigation to another workspace and either entry', () => {
-+    const { storage } = fixture()
-+    const first = createApiKeyStore(() => storage, 'settings-storage')
-+    expect(first.store.getState().setApiKey('shared-secret')).toBe(true)
-+    for (const name of ['lightrag:research:settings-storage', 'lightrag:other:settings-storage', 'settings-storage']) {
-+      storage.setItem(name, JSON.stringify({ version: 22, state: { apiKey: 'stale-private-value' } }))
-+      const next = createApiKeyStore(() => storage, name)
-+      expect(next.store.getState().apiKey).toBe('shared-secret')
-+    }
-+  })
-+
-+  test('clearing persists a tombstone so stale workspace envelopes never resurrect the key', () => {
-+    const { storage } = fixture()
-+    storage.setItem('settings-storage', JSON.stringify({ version: 22, state: { apiKey: 'obsolete' } }))
-+    const first = createApiKeyStore(() => storage, 'settings-storage')
-+    expect(first.store.getState().setApiKey(null)).toBe(true)
-+    expect(JSON.parse(storage.getItem(API_KEY_STORAGE_KEY)!)).toEqual({ version: 1, apiKey: null })
-+    const reloaded = createApiKeyStore(() => storage, 'settings-storage')
-+    expect(reloaded.store.getState().apiKey).toBeNull()
-+  })
-+
-+  test('rotation and clear propagate to other tabs without using queued stale values', () => {
-+    const { storage, events, notify } = fixture()
-+    const first = createApiKeyStore(() => storage, 'settings-storage', events)
-+    const second = createApiKeyStore(() => storage, 'lightrag:research:settings-storage', events)
-+    first.store.getState().setApiKey('new-key')
-+    notify(API_KEY_STORAGE_KEY, JSON.stringify({ version: 1, apiKey: 'old-event-key' }))
-+    expect(second.store.getState().apiKey).toBe('new-key')
-+    first.store.getState().setApiKey(null)
-+    notify(API_KEY_STORAGE_KEY)
-+    expect(second.store.getState().apiKey).toBeNull()
-+    first.dispose(); second.dispose()
-+  })
-+
-+  test('removing the shared record in another tab clears credentials and retains the tombstone', () => {
-+    const { storage, events, notify } = fixture()
-+    storage.setItem('settings-storage', JSON.stringify({ version: 22, state: { apiKey: 'obsolete' } }))
-+    const tab = createApiKeyStore(() => storage, 'settings-storage', events)
-+    storage.removeItem(API_KEY_STORAGE_KEY)
-+    notify(API_KEY_STORAGE_KEY)
-+    expect(tab.store.getState().apiKey).toBeNull()
-+    expect(JSON.parse(storage.getItem(API_KEY_STORAGE_KEY)!)).toEqual({ version: 1, apiKey: null })
-+    tab.dispose()
-+  })
-+
-+  test('unknown future and malformed shared records never fall back to legacy secrets', () => {
-+    for (const raw of ['{broken', JSON.stringify({ version: 2, apiKey: 'future-secret' })]) {
-+      const { storage } = fixture()
-+      storage.setItem('settings-storage', JSON.stringify({ version: 22, state: { apiKey: 'obsolete' } }))
-+      storage.setItem(API_KEY_STORAGE_KEY, raw)
-+      const tab = createApiKeyStore(() => storage, 'settings-storage')
-+      expect(tab.store.getState().apiKey).toBeNull()
-+      expect(storage.getItem(API_KEY_STORAGE_KEY)).toBe(raw)
-+      if (raw.includes('future')) {
-+        expect(tab.store.getState().setApiKey('replacement')).toBe(false)
-+        expect(storage.getItem(API_KEY_STORAGE_KEY)).toBe(raw)
-+      }
-+    }
-+  })
-+
-+  test('failed storage writes never claim the key was saved or cleared', () => {
-+    const { storage } = fixture()
-+    const tab = createApiKeyStore(() => storage, 'settings-storage')
-+    tab.store.getState().setApiKey('current-key')
-+    storage.setItem = () => { throw new DOMException('quota', 'QuotaExceededError') }
-+    expect(tab.store.getState().setApiKey(null)).toBe(false)
-+    expect(tab.store.getState().apiKey).toBe('current-key')
-+  })
-+
-+  test('a future workspace settings envelope is not migrated or modified', () => {
-+    const { storage } = fixture()
-+    const legacy = JSON.stringify({ version: 23, state: { apiKey: 'future-key', unknown: 'keep' } })
-+    storage.setItem('settings-storage', legacy)
-+    const tab = createApiKeyStore(() => storage, 'settings-storage')
-+    expect(tab.store.getState().apiKey).toBeNull()
-+    expect(storage.getItem('settings-storage')).toBe(legacy)
-+  })
-+})
-diff --git a/lightrag_webui/src/stores/apiKey.ts b/lightrag_webui/src/stores/apiKey.ts
-new file mode 100644
-index 0000000..9ed0c57
---- /dev/null
-+++ b/lightrag_webui/src/stores/apiKey.ts
-@@ -0,0 +1,92 @@
-+import { create } from 'zustand'
-+import { LEGACY_SETTINGS_STORAGE_KEY } from '@/lib/storageKeys'
-+
-+// An instance has one shared API key; workspace preferences and histories stay
-+// in their existing separate stores. A null value is a durable clear marker.
-+export const API_KEY_STORAGE_KEY = 'lightrag:api-key'
-+const VERSION = 1
-+
-+function decode(raw: string | null): { apiKey: string | null; future: boolean } {
-+  if (raw !== null) {
-+    try {
-+      const value = JSON.parse(raw)
-+      return {
-+        apiKey: value?.version === VERSION && typeof value.apiKey === 'string' && value.apiKey
-+          ? value.apiKey : null,
-+        future: typeof value?.version === 'number' && value.version > VERSION
-+      }
-+    } catch { /* An invalid existing record must never revive a legacy key. */ }
-+  }
-+  return { apiKey: null, future: false }
-+}
-+
-+function legacyKey(storage: Storage, name: string): string | null {
-+  try {
-+    const value = JSON.parse(storage.getItem(name) || 'null')
-+    return typeof value?.version === 'number' && value.version <= 22 &&
-+      typeof value?.state?.apiKey === 'string' && value.state.apiKey
-+      ? value.state.apiKey : null
-+  } catch { return null }
-+}
-+
-+/** Factory permits isolated tab/reload tests without replacing app singletons. */
-+export function createApiKeyStore(
-+  storage: () => Storage | null,
-+  legacyStorageKey: string,
-+  events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
-+) {
-+  const read = (): string | null => {
-+    try { return decode(storage()?.getItem(API_KEY_STORAGE_KEY) ?? null).apiKey }
-+    catch { return null }
-+  }
-+  const write = (apiKey: string | null): boolean => {
-+    try {
-+      const target = storage()
-+      if (!target || decode(target.getItem(API_KEY_STORAGE_KEY)).future) return false
-+      target.setItem(API_KEY_STORAGE_KEY, JSON.stringify({ version: VERSION, apiKey }))
-+      return true
-+    } catch { return false }
-+  }
-+  let initial: string | null = null
-+  try {
-+    const target = storage()
-+    if (target) {
-+      const current = target.getItem(API_KEY_STORAGE_KEY)
-+      if (current === null) {
-+        initial = legacyKey(target, legacyStorageKey)
-+        // Do not alter or delete any legacy record. Its only migration chance
-+        // is before this shared record exists, including an explicit null.
-+        if (!write(initial)) initial = null
-+      } else initial = decode(current).apiKey
-+    }
-+  } catch { /* Browser storage unavailable: request a key rather than guess. */ }
-+
-+  const store = create<{ apiKey: string | null; setApiKey: (key: string | null) => boolean }>((set) => ({
-+    apiKey: initial,
-+    setApiKey: (key) => {
-+      const normalized = key || null
-+      if (!write(normalized)) return false
-+      set({ apiKey: normalized })
-+      return true
-+    }
-+  }))
-+  const onStorage = (event: StorageEvent) => {
-+    if (event.key !== API_KEY_STORAGE_KEY && event.key !== null) return
-+    // Read current storage instead of a possibly queued stale event value.
-+    // A clear/remove event is also a clear, never permission to re-migrate.
-+    try {
-+      const target = storage()
-+      if (event.storageArea && event.storageArea !== target) return
-+      if (target?.getItem(API_KEY_STORAGE_KEY) === null) write(null)
-+    } catch { /* The in-memory key is cleared if storage becomes unreadable. */ }
-+    store.setState({ apiKey: read() })
-+  }
-+  events?.addEventListener('storage', onStorage)
-+  return { store, dispose: () => events?.removeEventListener('storage', onStorage) }
-+}
-+
-+export const useApiKeyStore = createApiKeyStore(
-+  () => typeof localStorage === 'undefined' ? null : localStorage,
-+  LEGACY_SETTINGS_STORAGE_KEY,
-+  typeof window === 'undefined' ? undefined : window
-+).store
-diff --git a/lightrag_webui/src/stores/settings.ts b/lightrag_webui/src/stores/settings.ts
-index adefd03..8d309a2 100644
---- a/lightrag_webui/src/stores/settings.ts
-+++ b/lightrag_webui/src/stores/settings.ts
-@@ -9,6 +9,8 @@ import {
-   SETTINGS_STORAGE_VERSION_AFTER_SPLIT
- } from '@/migrations/splitSettingsStorage'
- import { createFutureGuardedStorage } from '@/lib/guardedStorage'
-+// Migrate the legacy key before any settings write can remove its old copy.
-+import '@/stores/apiKey'
-
- type Theme = 'dark' | 'light' | 'system'
- type Language = 'en' | 'zh' | 'fr' | 'ar' | 'zh_TW' | 'ru' | 'ja' | 'de' | 'uk' | 'ko' | 'vi'
-@@ -18,8 +20,8 @@ type Tab = 'documents' | 'knowledge-graph' | 'retrieval'
- // into their own persist keys — see stores/querySettings.ts,
- // stores/webuiRetrievalHistory.ts, stores/workspaceRetrievalHistory.ts and
- // migrations/splitSettingsStorage.ts. This store keeps theme/language, graph
--// display preferences and the not-yet-partitioned site-scoped state
--// (apiKey, userPromptHistory, queryLabel, backendMaxGraphNodes, ...).
-+// display preferences and workspace prompt/graph state. The API key is stored
-+// separately for this browser origin; it must not follow workspace hydration.
- interface SettingsState {
-   // Document manager settings
-   showFileName: boolean
-@@ -66,8 +68,6 @@ interface SettingsState {
-   setQueryLabel: (queryLabel: string) => void
-
-   // Auth settings
--  apiKey: string | null
--  setApiKey: (key: string | null) => void
-
-   // App settings
-   theme: Theme
-@@ -125,7 +125,6 @@ const useSettingsStoreBase = create<SettingsState>()(
-
-       enableHealthCheck: true,
-
--      apiKey: null,
-
-       currentTab: 'documents',
-       showFileName: false,
-@@ -175,7 +174,6 @@ const useSettingsStoreBase = create<SettingsState>()(
-
-       setEnableHealthCheck: (enable: boolean) => set({ enableHealthCheck: enable }),
-
--      setApiKey: (apiKey: string | null) => set({ apiKey }),
-
-       setCurrentTab: (tab: Tab) => set({ currentTab: tab }),
-
-@@ -219,6 +217,14 @@ const useSettingsStoreBase = create<SettingsState>()(
-     }),
-     {
-       name: LEGACY_SETTINGS_STORAGE_KEY,
-+      partialize: (state) => {
-+        // Older envelopes can still contain these fields after hydration.
-+        // Never write another workspace-scoped copy of the shared secret.
-+        const saved = { ...state } as Record<string, unknown>
-+        delete saved.apiKey
-+        delete saved.setApiKey
-+        return saved
-+      },
-       // Rollback safety (split-migration rule 3): an envelope written by a
-       // NEWER client (version > 22) is neither hydrated nor overwritten —
-       // even when it arrives mid-session from a newer tab. The extra divert
++function removeKeyFromEnvelope(storage: Storage, maxVersion: number, key: string): void {
++  const raw = storage.getItem(key)
+   if (raw === null) return
+   let envelope
+   try { envelope = JSON.parse(raw) } catch { return }
+@@ -17,7 +25,7 @@ export function removeLegacyApiKey(storage: Storage, maxVersion: number): void {
+   if (typeof envelope.version === 'number' && envelope.version > maxVersion) return
+   const state = envelope.state
+   if (!state || typeof state !== 'object' || Array.isArray(state) || !('apiKey' in state)) return
+-  storage.setItem(LEGACY_SETTINGS_STORAGE_KEY, JSON.stringify({
++  storage.setItem(key, JSON.stringify({
+     ...envelope, state: withoutLegacyApiKey(state)
+   }))
+ }
 diff --git a/lightrag_webui/src/utils/SearchHistoryManager.ts b/lightrag_webui/src/utils/SearchHistoryManager.ts
-index 0af592a..d914e23 100644
+index 0af592a7d636f0ca43de4768734a8e9aaeda0e90..d914e2352ce4b4ea8c4a613341eccc6af4d0fbe5 100644
 --- a/lightrag_webui/src/utils/SearchHistoryManager.ts
 +++ b/lightrag_webui/src/utils/SearchHistoryManager.ts
 @@ -1,4 +1,5 @@
  import { searchHistoryMaxItems, searchHistoryVersion } from '@/lib/constants'
 +import { SEARCH_HISTORY_STORAGE_KEY } from '@/lib/storageKeys'
-
+ 
  /**
   * SearchHistoryManager - Manages search history persistence in localStorage
 @@ -23,7 +24,7 @@ export interface SearchHistoryData {
  }
-
+ 
  export class SearchHistoryManager {
 -  private static readonly STORAGE_KEY = 'lightrag_search_history'
 +  private static readonly STORAGE_KEY = SEARCH_HISTORY_STORAGE_KEY
    private static readonly MAX_HISTORY = searchHistoryMaxItems
    private static readonly VERSION = searchHistoryVersion
-
+ 

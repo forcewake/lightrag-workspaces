@@ -22,11 +22,11 @@ The native Markdown header hook also has a no-network runtime check:
 python scripts/smoke_table_headers.py --engine docker --image lightrag-workspaces:local
 ```
 
-It uses the built image's packaged hook and real pinned parser, sidecar writer and paragraph chunker with synthetic Markdown/HTML. It checks small, header-only, repeated-value and oversized tables, token bounds and provenance without model calls or production mounts. `--module-file table_headers.py` is available to test a local hook against an older pinned image; only the command without that override verifies packaging in the new image.
+It exercises the image's pinned native parser, sidecar writer and paragraph chunker with synthetic Markdown and HTML. It checks small, header-only, repeated-value and oversized tables, token bounds and provenance without model calls or production mounts.
 
 ## Frontend source
 
-`frontend.patch` applies to upstream source commit `28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c` (LightRAG 1.5.7). Use Bun **1.3.3** for the pinned frontend build.
+`frontend.patch` applies to upstream source commit `7169588d0a27f86d30e5de48c60301a899e61b93` (LightRAG 1.5.8). Use Bun **1.4.5** for the pinned frontend build.
 
 ```sh
 ./build_frontend.sh
@@ -50,7 +50,7 @@ For a frontend change, apply the patch to a clean pinned checkout, edit authored
 docker compose build
 ```
 
-The multi-stage Dockerfile builds the patched frontend from pinned source with Bun 1.3.3 and copies it into the pinned upstream runtime. It does not rely on a previously generated local `webui/` directory. Review source pins and the runtime version guard together when upgrading.
+The multi-stage Dockerfile builds the patched frontend from pinned source with Bun 1.4.5 and copies it into the pinned upstream runtime. It does not rely on a previously generated local `webui/` directory. Review source pins and the runtime version guard together when upgrading.
 
 To check that image without configuring providers or using existing data:
 

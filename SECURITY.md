@@ -54,7 +54,7 @@ of source control. Back up data before changing images or compatibility hooks.
 
 ## Supported baseline
 
-The compatibility hooks target LightRAG **1.5.7** at the source revision and
+The compatibility hooks target LightRAG **1.5.8** at the source revision and
 image digest pinned in this repository, and nano-vectordb **0.0.4.3**. Other
 versions are not supported merely because they start. Pinning enables a
 repeatable baseline; it does not guarantee that dependencies have no

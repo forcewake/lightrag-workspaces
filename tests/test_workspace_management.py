@@ -105,6 +105,8 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             for path in ("/workspaces/default/status", "/maintenance", "/workspace-operations/00000000-0000-0000-0000-000000000000"):
                 response = await self.client.get(path, headers={"Authorization": "Bearer forged-guest"})
                 self.assertEqual(response.status_code, 401)
+            malformed = await self.client.get("/maintenance", headers=[(b"X-API-Key", bytes([255]))])
+            self.assertEqual(malformed.status_code, 401)
             response = await self.create()
             self.assertEqual(response.status_code, 401)
             metadata = await self.client.patch("/workspaces/default/metadata", json={"displayName": "Authorized"}, headers={"X-API-Key": "correct-secret"})

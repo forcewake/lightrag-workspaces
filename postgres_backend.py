@@ -191,16 +191,15 @@ def install_postgres_vector_namespace() -> None:
     from lightrag import __version__
     from lightrag.kg.postgres_impl import PGVectorStorage
 
-    if __version__ != "1.5.7" or not callable(getattr(PGVectorStorage, "_generate_collection_suffix", None)):
-        raise RuntimeError("PostgreSQL vector namespace hook requires pinned LightRAG 1.5.7")
+    if __version__ != "1.5.8" or not callable(getattr(PGVectorStorage, "_collection_suffix_for", None)):
+        raise RuntimeError("PostgreSQL vector namespace hook requires pinned LightRAG 1.5.8")
 
-    def per_workspace_suffix(storage: Any) -> str:
-        return vector_collection_suffix(
-            storage.embedding_func.model_name, storage.embedding_func.embedding_dim,
-            os.environ.get("POSTGRES_WORKSPACE", ""),
-        )
+    def per_workspace_suffix(model_name: str, embedding_dim: int) -> str:
+        return vector_collection_suffix(model_name, embedding_dim, os.environ.get("POSTGRES_WORKSPACE", ""))
 
-    PGVectorStorage._generate_collection_suffix = per_workspace_suffix
+    # 1.5.8 uses the same fold for opening a table and identifying the
+    # container associated with an embedding baseline.
+    PGVectorStorage._collection_suffix_for = staticmethod(per_workspace_suffix)
 
 
 def vector_table_names(manifest: Mapping[str, Any]) -> dict[str, str]:

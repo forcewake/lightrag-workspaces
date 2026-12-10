@@ -73,7 +73,8 @@ curl http://localhost:9621/query \
 
 ## Ограничения
 
-- Закреплён **LightRAG 1.5.7**. Обновлять upstream нужно после проверки совместимости.
+- В защищённом WebUI версии 1.5.8 используется вход с логином и паролем. Интеграции сохраняют доступ по `X-API-Key`. Перед переходом с 0.3.x проверьте все workspace на восстановленной копии с исходной моделью эмбеддингов. [Порядок обновления](docs/guides/existing-data.md#upgrade-from-03x-to-04).
+- Закреплён **LightRAG 1.5.8**. Обновлять upstream нужно после проверки совместимости.
 - Файловый режим: `JsonKVStorage`, `JsonDocStatusStorage`, `NanoVectorDBStorage`, `NetworkXStorage`.
 - PostgreSQL: `PGKVStorage`, `PGDocStatusStorage`, `PGVectorStorage` с `VCHORDRQ`, `PGTableGraphStorage`. Векторы сохраняются как `vector`, с исходной точностью float32; качество приближённого поиска проверяется отдельно.
 - Модели и ключи провайдеров общие для всех workspace.

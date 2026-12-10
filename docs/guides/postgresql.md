@@ -42,7 +42,7 @@ CREATE EXTENSION vector;
 CREATE EXTENSION vchord;
 ```
 
-The application role needs connection and schema/table/index creation rights in this dedicated database. Preserve its credentials privately. This release's reference deployment was tested with PostgreSQL 18.3, pgvector 0.8.2, VectorChord 1.1.1, and 3072-dimensional embeddings. Use the [VectorChord installation documentation](https://docs.vectorchord.ai/vectorchord/getting-started/installation.html) for extension installation and the [pinned LightRAG adapter](https://github.com/HKUDS/LightRAG/blob/28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c/lightrag/kg/postgres_impl.py) for upstream storage behavior.
+The application role needs connection and schema/table/index creation rights in this dedicated database. Preserve its credentials privately. This release's reference deployment was tested with PostgreSQL 18.3, pgvector 0.8.2, VectorChord 1.1.1, and 3072-dimensional embeddings. Use the [VectorChord installation documentation](https://docs.vectorchord.ai/vectorchord/getting-started/installation.html) for extension installation and the [pinned LightRAG adapter](https://github.com/HKUDS/LightRAG/blob/7169588d0a27f86d30e5de48c60301a899e61b93/lightrag/kg/postgres_impl.py) for upstream storage behavior.
 
 Add database settings to the private `.env`; keep file mode selected until cutover:
 

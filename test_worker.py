@@ -121,7 +121,7 @@ class StartupHookTests(unittest.TestCase):
             "lightrag", "lightrag.kg", "lightrag.kg.json_doc_status_impl",
             "lightrag.kg.json_kv_impl", "lightrag.kg.nano_vector_db_impl",
             "lightrag.kg.networkx_impl", "lightrag.storage_migrations", "lightrag.utils")}
-        modules["lightrag"].__version__ = "1.5.7"
+        modules["lightrag"].__version__ = "1.5.8"
 
         class Migrations:
             async def check_and_migrate_data(self):
@@ -186,7 +186,8 @@ class StartupHookTests(unittest.TestCase):
         result = asyncio.run(route.dependant.call())
         self.assertEqual(result["selected_workspace_id"], "meeting-notes")
         self.assertEqual(result["configuration"]["workspace"], "")
-        self.assertIs(result["startup_compatibility_writes"], False)
+        self.assertIs(result["startup_compatibility_writes"], True)
+        self.assertIs(result["startup_corpus_backfills"], False)
 
     def test_workspace_header_is_attached_to_streaming_responses(self):
         async def app(scope, receive, send):

@@ -59,6 +59,7 @@ nav:
       - Русский быстрый старт: getting-started/quickstart.ru.md
   - Use it:
       - Browser interface: guides/interface.md
+      - Earlier browser history: guides/browser-history.md
       - API and streaming: guides/api.md
       - File processing: guides/file-processing.md
       - Ingestion and quality gates: guides/quality.md

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-pinned_revision=28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c
+pinned_revision=7169588d0a27f86d30e5de48c60301a899e61b93
 upstream_url=https://github.com/HKUDS/LightRAG.git
 bun_bin="${BUN_BIN:-bun}"
 output_dir="${1:-${project_dir}/webui}"
@@ -21,8 +21,8 @@ for required_tool in git tar "$bun_bin"; do
     exit 1
   }
 done
-if [[ "$("$bun_bin" --version)" != "1.3.3" ]]; then
-  printf 'This source pin requires Bun 1.3.3. Use the Docker build for a managed toolchain.\n' >&2
+if [[ "$("$bun_bin" --version)" != "1.4.5" ]]; then
+  printf 'This source pin requires Bun 1.4.5. Use the Docker build for a managed toolchain.\n' >&2
   exit 1
 fi
 if [[ ! -f "${project_dir}/frontend.patch" ]]; then
@@ -60,7 +60,7 @@ git -C "$source_repo" archive "$pinned_revision" | tar -x -C "${build_root}/sour
 git -C "${build_root}/source" apply --check "${project_dir}/frontend.patch"
 git -C "${build_root}/source" apply "${project_dir}/frontend.patch"
 
-printf 'Building LightRAG v1.5.7 at %s with Bun %s\n' "$pinned_revision" "$("$bun_bin" --version)"
+printf 'Building LightRAG v1.5.8 at %s with Bun %s\n' "$pinned_revision" "$("$bun_bin" --version)"
 (
   cd "${build_root}/source/lightrag_webui"
   "$bun_bin" install --frozen-lockfile

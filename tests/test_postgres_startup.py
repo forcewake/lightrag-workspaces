@@ -193,7 +193,7 @@ class GraphStartupTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.source_hash_patch.stop)
         self.finalize, self.upsert = Graph.finalize, Graph.upsert_node
         lightrag = ModuleType("lightrag")
-        lightrag.__version__ = "1.5.7"
+        lightrag.__version__ = "1.5.8"
         graph_module = ModuleType("lightrag.kg.pgtable_impl")
         graph_module.PGTableGraphStorage = Graph
         postgres_module = ModuleType("lightrag.kg.postgres_impl")
@@ -306,19 +306,19 @@ class GraphStartupTests(unittest.IsolatedAsyncioTestCase):
         with patch("postgres_startup.inspect.getsource", return_value="changed source"):
             with self.assertRaisesRegex(RuntimeError, "source SHA256 differs"):
                 startup.install_postgres_graph_startup(MANIFEST)
-        self.modules["lightrag"].__version__ = "1.5.8"
+        self.modules["lightrag"].__version__ = "1.5.9"
         with self.assertRaisesRegex(RuntimeError, "pinned LightRAG"):
             startup.install_postgres_graph_startup(MANIFEST)
         self.assertIs(self.Graph.initialize, installed)
 
     async def test_unknown_version_or_lifecycle_shape_fails_before_patch(self):
-        for name, value in (("__version__", "1.5.8"),):
+        for name, value in (("__version__", "1.5.9"),):
             setattr(self.modules["lightrag"], name, value)
             original = self.Graph.initialize
             with self.assertRaisesRegex(RuntimeError, "pinned LightRAG"):
                 startup.install_postgres_graph_startup(MANIFEST)
             self.assertIs(self.Graph.initialize, original)
-        self.modules["lightrag"].__version__ = "1.5.7"
+        self.modules["lightrag"].__version__ = "1.5.8"
         self.DB._run_with_retry = lambda operation: None
         with self.assertRaisesRegex(RuntimeError, "pinned LightRAG"):
             startup.install_postgres_graph_startup(MANIFEST)

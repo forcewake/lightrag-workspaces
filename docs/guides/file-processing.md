@@ -1,6 +1,6 @@
 # Configure file processing
 
-The extension routes files to the selected workspace. Parsing and indexing use the pinned LightRAG 1.5.7 server. A small compatibility hook preserves native Markdown table headers in the text passed to the upstream indexer.
+The extension routes files to the selected workspace. Parsing and indexing use the pinned LightRAG 1.5.8 server. The upstream native Markdown parser retains table headers in the input to the indexer.
 
 ## Search table column labels
 
@@ -28,7 +28,7 @@ CHUNK_P_OVERLAP_SIZE=100
 
 These are upstream options. The native `P` path uses its paragraph-oriented chunk settings; other chunking paths have their own settings. Treat a parser or chunking change as a change to **future ingestion**, not a migration of documents already indexed.
 
-Use the pinned [upstream example configuration](https://github.com/HKUDS/LightRAG/blob/28ff1b05f2ac3f3e6fa14dd2cd33656579bd0c9c/env.example) for the full parser grammar, supported file formats, and external parser configuration. Some document types or richer extraction require additional services or dependencies; an accepted filename does not prove extraction quality.
+Use the pinned [upstream example configuration](https://github.com/HKUDS/LightRAG/blob/7169588d0a27f86d30e5de48c60301a899e61b93/env.example) for the full parser grammar, supported file formats, and external parser configuration. Some document types or richer extraction require additional services or dependencies; an accepted filename does not prove extraction quality.
 
 ## Validate on a small representative sample
 

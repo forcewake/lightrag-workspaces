@@ -135,10 +135,11 @@ class PostgresIdentityTests(unittest.TestCase):
 
     def test_vector_namespace_hook_leaves_provider_model_untouched(self):
         lightrag = ModuleType("lightrag")
-        lightrag.__version__ = "1.5.7"
+        lightrag.__version__ = "1.5.8"
         implementation = ModuleType("lightrag.kg.postgres_impl")
         class Storage:
-            def _generate_collection_suffix(self):
+            @staticmethod
+            def _collection_suffix_for(model, dim):
                 return "upstream"
         implementation.PGVectorStorage = Storage
         with patch.dict("sys.modules", {"lightrag": lightrag, "lightrag.kg.postgres_impl": implementation}), \
@@ -146,7 +147,7 @@ class PostgresIdentityTests(unittest.TestCase):
             pg.install_postgres_vector_namespace()
             storage = Storage()
             storage.embedding_func = SimpleNamespace(model_name="original-model", embedding_dim=3072)
-            self.assertEqual(storage._generate_collection_suffix(), pg.vector_collection_suffix(
+            self.assertEqual(storage._collection_suffix_for(storage.embedding_func.model_name, storage.embedding_func.embedding_dim), pg.vector_collection_suffix(
                 "original-model", 3072, self.manifest["postgres_workspace"]))
             self.assertEqual(storage.embedding_func.model_name, "original-model")
 

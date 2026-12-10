@@ -59,6 +59,14 @@ Before any write test, compare directory names, empty workspaces, file counts/ch
 
 Startup preservation can be checked before model queries: compare the staging files with the baseline after loading and clean shutdown. Subsequent explicit operations may legitimately write caches or indexes; separate those phases when comparing bytes.
 
+## Upgrade from 0.3.x to 0.4
+
+1. Make a consistent backup and restore it to a separate database and writable copy of the control and input files. Keep the existing application image, configuration and source data.
+2. Start the new image on the copy, with the original embedding model, dimensions and provider. For the WebUI configure an account in `AUTH_ACCOUNTS` and a persistent random `TOKEN_SECRET`. Keep the existing API key for clients.
+3. Open each existing workspace. On first access LightRAG 1.5.8 checks stored vectors against the configured embedding service and records a baseline for each target. This can take longer than a later start and can incur embedding charges. A refused adoption requires checking the workspace, model and endpoint before proceeding.
+4. Verify document counts, graph access and known-source retrieval. Switch between two workspaces in each UI and with an API client. On production, drain writes and stop the old application before starting the new one. Keep the control directory, including the new `config_storage_anchor.json` files, together with the database in future backups.
+5. The first browser login creates an account-specific history. To recover chats saved in the pre-upgrade browser, see [Export earlier browser history](browser-history.md).
+
 ## Understand the compatibility guardrails
 
 The pinned worker disables known startup migrations and compatibility persistence. It may adapt known old cache structures in memory. It neither re-embeds data nor changes its directory names.

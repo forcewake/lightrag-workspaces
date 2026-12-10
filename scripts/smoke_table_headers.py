@@ -2,8 +2,7 @@
 """Check the real pinned Markdown writer/chunker offline using synthetic data.
 
 Runs a disposable container with no network, ports, host data mounts or model
-services. --module-file optionally supplies a local hook before building an
-image; omit it when checking that the built image packages the hook correctly.
+services. The 1.5.8 Markdown adapter natively retains headers.
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ import time
 
 RUNTIME_CHECKS = r'''
 import hashlib, json, pathlib, re, socket, tempfile
-from table_headers import install_table_header_preservation
+from lightrag import __version__
 
 def no_network(*args, **kwargs):
     raise AssertionError("Network access attempted in offline table-header check")
@@ -36,8 +35,7 @@ def check(name, condition):
     if not condition: raise AssertionError(name)
     checks.append(name)
 
-check('pinned hook installs', install_table_header_preservation() is True)
-check('hook installation is idempotent', install_table_header_preservation() is False)
+check('pinned native Markdown adapter', __version__ == '1.5.8')
 tokenizer = CharacterTokenizer()
 with tempfile.TemporaryDirectory(prefix='table-headers-') as temporary:
     root = pathlib.Path(temporary)
@@ -114,25 +112,18 @@ print(json.dumps({'passed':True, 'checks':checks, 'provider_calls':0, 'network':
 '''
 
 
-def smoke(engine: str, image: str, memory: str = "2g", module_file: Path | None = None) -> dict:
-    program = RUNTIME_CHECKS
-    if module_file:
-        source = module_file.read_text()
-        program = ("import sys, pathlib\n"
-                   "hook_root=pathlib.Path('/tmp/workspaces-table-headers'); hook_root.mkdir()\n"
-                   f"(hook_root/'table_headers.py').write_text({source!r})\n"
-                   "sys.path.insert(0,str(hook_root))\n" + program)
+def smoke(engine: str, image: str, memory: str = "2g") -> dict:
     started = time.monotonic()
     command = [engine, "run", "--rm", "-i", "--network", "none", "--read-only",
                "--tmpfs", "/tmp:rw,nosuid,nodev,size=128m", "--memory", memory,
                "--cpus", "2", "--pids-limit", "128", "-e", "PYTHONDONTWRITEBYTECODE=1",
                "-e", "HOME=/tmp", "--entrypoint", "python", image, "-"]
-    process = subprocess.run(command, input=program, capture_output=True, text=True, timeout=180)
+    process = subprocess.run(command, input=RUNTIME_CHECKS, capture_output=True, text=True, timeout=180)
     if process.returncode:
         raise RuntimeError("Offline table-header container check failed:\n"+process.stderr[-6000:])
     result = json.loads(process.stdout.strip().splitlines()[-1])
     result.update(engine=engine, image=image, seconds=round(time.monotonic()-started, 2),
-                  hook_source="explicit local module" if module_file else "packaged image module")
+                  parser_source="native LightRAG 1.5.8")
     return result
 
 
@@ -141,11 +132,10 @@ def main() -> None:
     parser.add_argument("--engine", choices=("docker", "podman"), default="docker")
     parser.add_argument("--image", required=True)
     parser.add_argument("--memory", default="2g")
-    parser.add_argument("--module-file", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
-        result = smoke(args.engine, args.image, args.memory, args.module_file)
+        result = smoke(args.engine, args.image, args.memory)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"passed":False, "error":str(error), "network":"none"}
     if args.output:

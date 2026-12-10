@@ -104,7 +104,7 @@ async def fingerprint(connection):
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 async def main():
-    check('exact pinned LightRAG adapter', __version__ == '1.5.7')
+    check('exact pinned LightRAG adapter', __version__ == '1.5.8')
     # Bootstrap is explicit, before reader locks or hook installation. This is
     # deliberately the unmodified upstream adapter, not a copied SQL fixture.
     bootstrap = await child('startup-a', False)

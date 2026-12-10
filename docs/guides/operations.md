@@ -224,6 +224,8 @@ The Docker socket grants host-level control; this is a trusted administrator too
 
 Use the installed Unraid scheduling mechanism to run this wrapper daily at 03:00 in the operator's chosen host timezone (for example, `Europe/Amsterdam`). A host crontab entry is `0 3 * * * /absolute/private/backup-wrapper.sh`; installation/persistence depends on the Unraid mechanism already in use. Do not assume `CRON_TZ` support. Route exit status and private logs to the existing monitoring channel. A JSON schedule record can retain the wrapper path, image digest, host timezone, cron expression, retention count, last success, and last restore drill. Verify one actual run before enabling recurrence.
 
+Store immutable copies of the backup and restore receipts referenced by a scheduler checksum manifest outside the rotating bundle directories. A later rotation can then retire the bundle without breaking the next scheduled run. After an application upgrade, refresh the scheduler’s container and image pins, verify the checksum manifest, and run a complete backup cycle.
+
 Retention is opt-in and restricted to this tool's owned, verified `backup-*` bundles under `backup_root`. The newest N, all failed bundles, and every bundle referenced by a drill or update are protected. Legacy backups, private migration folders, and restore directories are never pruning targets. Preview first:
 
 ```bash
