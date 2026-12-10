@@ -110,6 +110,10 @@ Successful fixture containers are removed; private restored files and receipts r
 
 ## Update and roll back the application
 
+When upgrading from 0.3.x, follow [the 1.5.8 adoption procedure](existing-data.md#upgrade-from-03x-to-04). The image-only updater preserves the existing environment. An API-key-only installation therefore needs an explicit account and signing secret in its deployment configuration for browser login. Rehearse this configuration change on the restored copy.
+
+Before testing an offline restore of a 0.4.x production backup, open each source workspace once with its real embedding service and verify its three embedding baselines. Back up the full control tree and database together. An offline drill cannot adopt existing vectors that still need the model to establish compatibility.
+
 Build from the exact source revision or pull a verified published image by digest. Run the repository's container/worker/PostgreSQL checks against that image and create a private acceptance receipt:
 
 ```json
